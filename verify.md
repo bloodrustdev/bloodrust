@@ -11,6 +11,7 @@ cargo +1.81 test --workspace
 cargo +nightly miri test -p bloodrust --lib
 ./target/release/cargo-bloodrust audit --strict
 ./target/release/cargo-bloodrust bench
+./target/release/cargo-bloodrust bench --ci-cost
 ```
 
 With Blood v0.0.22 installed, also verify the static link and the hybrid gate:

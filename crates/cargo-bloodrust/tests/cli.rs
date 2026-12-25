@@ -94,8 +94,13 @@ fn init_scaffolds_and_keeps_existing_files_without_force() {
     project.write("Cargo.toml", MANIFEST);
     assert_code(&project.run(&["bloodrust", "init", "--write-profiles", "--wasm"]), 0);
     assert!(project.read(".cargo/config.toml").contains("split-debuginfo"));
+    assert!(project
+        .read(".cargo/config.toml")
+        .contains("debug = \"line-tables-only\""));
     assert!(project.read("bloodrust.toml").contains("[budgets]"));
     let manifest = project.read("Cargo.toml");
+    assert!(manifest.contains("[profile.release]"), "{manifest}");
+    assert!(manifest.contains("lto = \"thin\""), "{manifest}");
     assert!(manifest.contains("[profile.bloodrust]"), "{manifest}");
     assert!(manifest.contains("[profile.bloodrust-wasm]"), "{manifest}");
 
@@ -181,6 +186,86 @@ fn bench_latency_compile_and_oracle_failures_each_fail_the_gate() {
 fn bench_without_config_is_a_usage_error() {
     let project = Project::new("noconfig");
     assert_code(&project.run(&["bench"]), 2);
+}
+
+#[test]
+fn bench_ci_cost_measures_four_rows_and_restores_source() {
+    let project = Project::new("cicost");
+    let source = "pub fn answer() -> u32 { 42 }\n";
+    project.write("Cargo.toml", MANIFEST).write("src/lib.rs", source).write(
+        "bloodrust.toml",
+        "[budgets]\nmax_target_mb = 8192\nmax_cold_release_secs = 600\n\
+             max_dev_rebuild_secs = 600\nmax_release_rebuild_secs = 600\n\
+             [ci_cost]\nsource_file = \"src/lib.rs\"\n",
+    );
+    let out = project.run(&["bench", "--ci-cost", "--json", "out/p.json", "--markdown", "out/p.md"]);
+    assert_code(&out, 0);
+    let text = stdout(&out);
+    for needle in [
+        "ci cost:",
+        "target/ disk MB:",
+        "cold release build:",
+        "dev rebuild (1-line edit):",
+        "release rebuild (1-line edit):",
+        "result: PASS",
+    ] {
+        assert!(text.contains(needle), "missing {needle}: {text}");
+    }
+    assert_eq!(
+        fs::read(project.0.join("src/lib.rs")).unwrap(),
+        source.as_bytes(),
+        "the edited source file must be restored byte-for-byte"
+    );
+    let json = project.read("out/p.json");
+    for field in [
+        "\"ci_cost\": {",
+        "\"target_dir\": \"target\"",
+        "\"source_file\": \"src/lib.rs\"",
+        "\"target_mb\":",
+        "\"cold_release_secs\":",
+        "\"dev_rebuild_secs\":",
+        "\"release_rebuild_secs\":",
+        "\"cold_release_passed\": true",
+        "\"dev_rebuild_passed\": true",
+        "\"release_rebuild_passed\": true",
+        "\"passed\": true",
+    ] {
+        assert!(json.contains(field), "missing {field} in {json}");
+    }
+    let md = project.read("out/p.md");
+    assert!(md.contains("**Result: PASS**"), "{md}");
+    assert!(md.contains("## CI cost"), "{md}");
+    for row in [
+        "| target/ disk MB |",
+        "| cold release build |",
+        "| dev rebuild (1-line edit) |",
+        "| release rebuild (1-line edit) |",
+    ] {
+        assert!(md.contains(row), "missing {row} in {md}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn bench_ci_cost_restores_source_even_when_a_build_fails() {
+    let project = Project::new("cicost-fail");
+    let source = "pub fn f() {}\n";
+    project.write("Cargo.toml", MANIFEST).write("src/lib.rs", source).write(
+        "bloodrust.toml",
+        "[ci_cost]\nclean = false\ncold_release_command = \"true\"\n\
+             dev_rebuild_command = \"false\"\nrelease_rebuild_command = \"true\"\n",
+    );
+    let out = project.run(&["bench", "--ci-cost"]);
+    assert_code(&out, 1);
+    assert_eq!(
+        fs::read(project.0.join("src/lib.rs")).unwrap(),
+        source.as_bytes(),
+        "the source file must be restored even when a build step fails"
+    );
+    let md = project.read("bloodrust-proof.md");
+    assert!(md.contains("**Result: FAIL**"), "{md}");
+    assert!(md.contains("| dev rebuild (1-line edit) |"), "{md}");
+    assert!(md.contains("FAIL"), "{md}");
 }
 
 /// A project whose "kernels" are shell commands with fixed reported times.

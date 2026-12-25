@@ -7,9 +7,9 @@ Options take a value as `--flag value` or `--flag=value`.
 
 | Command | Options |
 | --- | --- |
-| `init` | `--dir PATH`, `--dry-run`, `--force`, `--cranelift`, `--wasm`, `--write-profiles` |
+| `init` | `--dir PATH`, `--dry-run`, `--force`, `--cranelift`, `--minimal-debug`, `--wasm`, `--write-profiles` |
 | `audit` | `--dir PATH`, `--json`, `--strict` |
-| `bench` | `--config PATH`, `--json OUT`, `--markdown OUT`, `--runs N`, `--vs-blood` |
+| `bench` | `--config PATH`, `--json OUT`, `--markdown OUT`, `--runs N`, `--vs-blood`, `--ci-cost` |
 
 Exit codes:
 
@@ -22,10 +22,17 @@ Exit codes:
 ## `init`
 
 Writes `.cargo/config.toml` and `bloodrust.toml`. Existing files are kept unless
-`--force` is given. The linker flag is commented out when the linker is not on
-`PATH`. `--write-profiles` appends `[profile.bloodrust]` and
-`[profile.bloodrust-wasm]` to `Cargo.toml`; otherwise they are printed.
-`--cranelift` needs a nightly toolchain.
+`--force` is given. `.cargo/config.toml` selects `mold` or `lld` when one is on
+`PATH` (the flag is commented out when neither is), sets `[profile.dev]`
+`split-debuginfo = "unpacked"` and `debug = "line-tables-only"`, and uses
+`debug = 0` instead with `--minimal-debug`. `--cranelift` needs a nightly
+toolchain.
+
+`--write-profiles` appends the missing blocks from `[profile.release]`
+(`lto = "thin"`, `debug = 0`, `strip = "symbols"`), `[profile.bloodrust]`
+(`lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = "symbols"`) and
+`[profile.bloodrust-wasm]` (`opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`,
+`panic = "abort"`, `strip = true`) to `Cargo.toml`; otherwise they are printed.
 
 ## `bloodrust.toml`
 
@@ -37,6 +44,10 @@ The parser supports the TOML subset needed for this file and `Cargo.toml`.
 | `budgets.max_binary_bytes` | integer | Size limit for `artifacts.binary` |
 | `budgets.max_wasm_bytes` | integer | Size limit for `artifacts.wasm` |
 | `budgets.max_median_ms` | number | Median limit for `bench.command` |
+| `budgets.max_target_mb` | number | Limit for total `target/` size in MiB (also accepted in `[ci_cost]`) |
+| `budgets.max_cold_release_secs` | number | Limit for the cold release build |
+| `budgets.max_dev_rebuild_secs` | number | Limit for the dev rebuild after a 1-line edit |
+| `budgets.max_release_rebuild_secs` | number | Limit for the release rebuild after a 1-line edit |
 | `budgets.require_oracle_pass` | bool, default true | A failing oracle fails the run |
 | `budgets.require_safety_comments` | bool, default true | Missing `SAFETY:` is an audit error, else a warning |
 | `build.command` | string | Run once and timed |
@@ -47,9 +58,17 @@ The parser supports the TOML subset needed for this file and `Cargo.toml`.
 | `blood.rust_cmd`, `blood.blood_cmd` | string | Kernel commands, run by `--vs-blood` |
 | `blood.parity_cmd` | string | Differential oracle, run by `--vs-blood` |
 | `blood.max_blood_ratio` | number, optional | Limit for Blood time / Rust time |
+| `ci_cost.enabled` | bool, default false | Run CI-cost measurements without `--ci-cost` |
+| `ci_cost.clean` | bool, default true | Remove `ci_cost.target_dir` before the cold build |
+| `ci_cost.target_dir` | string, default `target` | Target directory to measure and clean |
+| `ci_cost.source_file` | string, optional | File edited for rebuild timings (auto-detected under `src/` when omitted) |
+| `ci_cost.cold_release_command` | string, default `cargo build --release` | Timed after cleaning `target_dir` |
+| `ci_cost.dev_rebuild_command` | string, default `cargo build` | Timed after a 1-line edit |
+| `ci_cost.release_rebuild_command` | string, default `cargo build --release` | Timed after a 1-line edit |
 
 Commands run through `sh -c` (`cmd /C` on Windows) in the config file's
-directory. The order is build, artifact sizes, bench, oracle.
+directory. The order is build, artifact sizes, bench, oracle, then CI cost when
+enabled.
 
 ## Check results
 
@@ -68,7 +87,27 @@ unless `--json` or `--markdown` is given. The JSON has `schema`
 (`bloodrust-proof/v1`), `tool`, `version`, `timestamp_unix`, `os`, `arch`,
 `rustc`, `git_commit`, `config`, `root`, `runs`, `budgets`, `build`,
 `artifacts`, `bench` (all samples, `min_ms`, `median_ms`, `p95_ms`), `oracle`,
-`checks` and `passed`. A proof records one run on one machine; it is not signed.
+`ci_cost` (`null` unless `--ci-cost` or `ci_cost.enabled = true`), `checks` and
+`passed`. A proof records one run on one machine; it is not signed.
+
+## `bench --ci-cost`
+
+Measures the four rows that dominate CI cost and prints them in a "CI cost"
+table on the proof card and in the `ci_cost` object of the proof JSON:
+
+| Row | Check | Measurement |
+| --- | --- | --- |
+| `target/` disk MB | `max_target_mb` | Recursive byte size of `ci_cost.target_dir` after the builds, in MiB |
+| cold release build | `max_cold_release_secs` | `cold_release_command` after cleaning `target_dir` |
+| dev rebuild | `max_dev_rebuild_secs` | `dev_rebuild_command` after appending a harmless comment line to `source_file` |
+| release rebuild | `max_release_rebuild_secs` | `release_rebuild_command` after appending a harmless comment line to `source_file` |
+
+A dev build is run first without timing so the dev rebuild measures incremental
+work. Source edits are written with a unique probe comment and the original
+bytes are restored even when the command fails. Build commands inherit
+`CARGO_TARGET_DIR` pointing at the configured target directory. A failed step
+fails the run even without a budget; a measured row with no budget passes with
+the note "measured, no budget set".
 
 ## `bench --vs-blood`
 

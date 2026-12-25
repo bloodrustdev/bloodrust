@@ -1,6 +1,7 @@
 //! `cargo bloodrust bench`: measure build, artifacts, benchmark and oracle,
 //! evaluate budgets and emit a JSON proof plus a Markdown proof card.
 
+use crate::ci_cost::{self, CiCostResult, StepResult};
 use crate::config::{self, Budgets, Config, DEFAULT_CONFIG_NAME, DEFAULT_PROOF_JSON, DEFAULT_PROOF_MARKDOWN};
 use crate::exec::run_shell;
 use crate::json::Json;
@@ -21,6 +22,7 @@ pub struct BenchOptions {
     pub markdown_out: Option<PathBuf>,
     pub runs: Option<usize>,
     pub vs_blood: bool,
+    pub ci_cost: bool,
 }
 
 impl Default for BenchOptions {
@@ -31,6 +33,7 @@ impl Default for BenchOptions {
             markdown_out: None,
             runs: None,
             vs_blood: false,
+            ci_cost: false,
         }
     }
 }
@@ -65,6 +68,7 @@ enum Measure {
     Secs(f64),
     Millis(f64),
     Bytes(u64),
+    Mb(f64),
     Exit(i32),
     Ratio(f64),
     None,
@@ -73,7 +77,7 @@ enum Measure {
 impl Measure {
     fn to_json(&self) -> Json {
         match self {
-            Measure::Secs(v) | Measure::Millis(v) | Measure::Ratio(v) => Json::Float(*v),
+            Measure::Secs(v) | Measure::Millis(v) | Measure::Ratio(v) | Measure::Mb(v) => Json::Float(*v),
             Measure::Bytes(v) => Json::Uint(*v),
             Measure::Exit(v) => Json::Int(*v as i64),
             Measure::None => Json::Null,
@@ -85,6 +89,7 @@ impl Measure {
             Measure::Secs(v) => format!("{v:.3} s"),
             Measure::Millis(v) => format!("{v:.3} ms"),
             Measure::Bytes(v) => format!("{} ({})", v, human_bytes(*v)),
+            Measure::Mb(v) => format!("{v:.2} MB"),
             Measure::Exit(v) => format!("exit {v}"),
             Measure::Ratio(v) => format!("{v:.3}x"),
             Measure::None => String::from("n/a"),
@@ -96,6 +101,7 @@ impl Measure {
             Measure::Secs(v) => format!("<= {v:.3} s"),
             Measure::Millis(v) => format!("<= {v:.3} ms"),
             Measure::Bytes(v) => format!("<= {} ({})", v, human_bytes(*v)),
+            Measure::Mb(v) => format!("<= {v:.2} MB"),
             Measure::Exit(v) => format!("exit {v}"),
             Measure::Ratio(v) => format!("<= {v:.3}x"),
             Measure::None => String::from("n/a"),
@@ -533,6 +539,97 @@ fn eval_artifact_check(
     }
 }
 
+fn eval_ci_step(name: &'static str, label: &str, step: &StepResult, limit: Option<f64>, checks: &mut Vec<Check>) {
+    if !step.passed || step.secs.is_none() {
+        checks.push(Check {
+            name,
+            status: Status::Fail,
+            actual: step.secs.map_or(Measure::None, Measure::Secs),
+            budget: limit.map_or(Measure::None, Measure::Secs),
+            message: format!("{label} failed: {}", step.failure_message()),
+        });
+        return;
+    }
+    let secs = step.secs.unwrap_or(0.0);
+    match limit {
+        Some(limit) => {
+            let ok = secs <= limit;
+            checks.push(Check {
+                name,
+                status: if ok { Status::Pass } else { Status::Fail },
+                actual: Measure::Secs(secs),
+                budget: Measure::Secs(limit),
+                message: if ok {
+                    String::new()
+                } else {
+                    format!("{label} {secs:.3} s exceeds budget {limit:.3} s")
+                },
+            });
+        }
+        None => checks.push(Check {
+            name,
+            status: Status::Pass,
+            actual: Measure::Secs(secs),
+            budget: Measure::None,
+            message: String::from("measured, no budget set"),
+        }),
+    }
+}
+
+fn eval_ci_cost(ci: &CiCostResult, budgets: &Budgets, checks: &mut Vec<Check>) {
+    match (ci.target_mb, budgets.max_target_mb) {
+        (Some(mb), Some(limit)) => {
+            let ok = mb <= limit;
+            checks.push(Check {
+                name: "max_target_mb",
+                status: if ok { Status::Pass } else { Status::Fail },
+                actual: Measure::Mb(mb),
+                budget: Measure::Mb(limit),
+                message: if ok {
+                    String::new()
+                } else {
+                    format!("target/ size {mb:.2} MB exceeds budget {limit:.2} MB")
+                },
+            });
+        }
+        (Some(mb), None) => checks.push(Check {
+            name: "max_target_mb",
+            status: Status::Pass,
+            actual: Measure::Mb(mb),
+            budget: Measure::None,
+            message: String::from("measured, no budget set"),
+        }),
+        (None, limit) => checks.push(Check {
+            name: "max_target_mb",
+            status: Status::Fail,
+            actual: Measure::None,
+            budget: limit.map_or(Measure::None, Measure::Mb),
+            message: format!("target directory not found at {}", ci.target_path.display()),
+        }),
+    }
+    eval_ci_step(
+        "max_cold_release_secs",
+        "cold release build",
+        &ci.cold_release,
+        budgets.max_cold_release_secs,
+        checks,
+    );
+    eval_ci_step(
+        "max_dev_rebuild_secs",
+        "dev rebuild",
+        &ci.dev_rebuild,
+        budgets.max_dev_rebuild_secs,
+        checks,
+    );
+    eval_ci_step(
+        "max_release_rebuild_secs",
+        "release rebuild",
+        &ci.release_rebuild,
+        budgets.max_release_rebuild_secs,
+        checks,
+    );
+}
+
 fn artifact_json(artifact: &Option<ArtifactInfo>) -> Json {
     match artifact {
         Some(art) => Json::object(vec![
@@ -551,6 +648,13 @@ fn budgets_json(budgets: &Budgets) -> Json {
         ("max_binary_bytes", Json::opt_u64(budgets.max_binary_bytes)),
         ("max_wasm_bytes", Json::opt_u64(budgets.max_wasm_bytes)),
         ("max_median_ms", Json::opt_f64(budgets.max_median_ms)),
+        ("max_target_mb", Json::opt_f64(budgets.max_target_mb)),
+        ("max_cold_release_secs", Json::opt_f64(budgets.max_cold_release_secs)),
+        ("max_dev_rebuild_secs", Json::opt_f64(budgets.max_dev_rebuild_secs)),
+        (
+            "max_release_rebuild_secs",
+            Json::opt_f64(budgets.max_release_rebuild_secs),
+        ),
         ("require_oracle_pass", Json::Bool(budgets.require_oracle_pass)),
         ("require_safety_comments", Json::Bool(budgets.require_safety_comments)),
     ])
@@ -565,6 +669,7 @@ struct ProofContext<'a> {
     bench: &'a Option<BenchStats>,
     oracle: &'a Option<OracleInfo>,
     vs_blood: &'a Option<Comparison>,
+    ci_cost: &'a Option<CiCostResult>,
     checks: &'a [Check],
     passed: bool,
 }
@@ -642,6 +747,7 @@ fn build_proof_json(ctx: &ProofContext<'_>) -> Json {
             "vs_blood",
             ctx.vs_blood.as_ref().map_or(Json::Null, Comparison::to_json),
         ),
+        ("ci_cost", ctx.ci_cost.as_ref().map_or(Json::Null, ci_cost::to_json)),
         ("checks", Json::Array(ctx.checks.iter().map(Check::to_json).collect())),
         ("passed", Json::Bool(ctx.passed)),
     ])
@@ -732,6 +838,58 @@ fn render_markdown(ctx: &ProofContext<'_>) -> String {
 
     if let Some(vs) = ctx.vs_blood {
         md.push_str(&vs.markdown());
+    }
+
+    if let Some(ci) = ctx.ci_cost {
+        md.push_str("## CI cost\n\n");
+        md.push_str("| Metric | Value | Budget | Status | Notes |\n| --- | --- | --- | --- | --- |\n");
+        let source = ci.source_file.as_deref().unwrap_or("no source file");
+        let rows = [
+            (
+                "target/ disk MB",
+                "max_target_mb",
+                format!("{} ({})", ci.target_dir, ci.target_path.display()),
+            ),
+            (
+                "cold release build",
+                "max_cold_release_secs",
+                ci.cold_release.command.clone(),
+            ),
+            (
+                "dev rebuild (1-line edit)",
+                "max_dev_rebuild_secs",
+                format!("{} (edit {source})", ci.dev_rebuild.command),
+            ),
+            (
+                "release rebuild (1-line edit)",
+                "max_release_rebuild_secs",
+                format!("{} (edit {source})", ci.release_rebuild.command),
+            ),
+        ];
+        for (metric, check_name, note) in rows {
+            let check = ctx.checks.iter().find(|c| c.name == check_name);
+            let actual = check.map_or_else(|| String::from("n/a"), |c| c.actual.actual_label());
+            let budget = check.map_or_else(|| String::from("n/a"), |c| c.budget.budget_label());
+            let status = check.map_or(Status::Fail, |c| c.status).label();
+            let message = check.map(|c| c.message.as_str()).unwrap_or_default();
+            let notes = if message.is_empty() {
+                note
+            } else {
+                format!("{note}; {message}")
+            };
+            md.push_str("| ");
+            md.push_str(metric);
+            md.push_str(" | ");
+            md.push_str(&markdown_cell(&actual));
+            md.push_str(" | ");
+            md.push_str(&markdown_cell(&budget));
+            md.push_str(" | ");
+            md.push_str(status);
+            md.push_str(" | ");
+            md.push_str(&markdown_cell(&notes));
+            md.push_str(" |\n");
+        }
+        md.push('\n');
     }
 
     md.push_str("## Budget checks\n\n");
@@ -866,10 +1024,14 @@ pub fn run(opts: &BenchOptions) -> i32 {
     let oracle = measure_oracle(&cfg);
 
     let vs_blood = opts.vs_blood.then(|| vsblood::measure(&cfg, &cfg.blood, runs));
+    let ci_cost = (opts.ci_cost || cfg.ci_cost.enabled).then(|| ci_cost::measure(&cfg));
 
     let mut checks = eval_budgets(&cfg, &build, &binary, &wasm, &bench, &oracle);
     if let Some(vs) = &vs_blood {
         eval_vs_blood(vs, &mut checks);
+    }
+    if let Some(ci) = &ci_cost {
+        eval_ci_cost(ci, &cfg.budgets, &mut checks);
     }
     let passed = checks.iter().all(|c| c.status != Status::Fail);
 
@@ -882,6 +1044,7 @@ pub fn run(opts: &BenchOptions) -> i32 {
         bench: &bench,
         oracle: &oracle,
         vs_blood: &vs_blood,
+        ci_cost: &ci_cost,
         checks: &checks,
         passed,
     };
@@ -940,6 +1103,31 @@ pub fn run(opts: &BenchOptions) -> i32 {
         }
         println!();
     }
+    if let Some(ci) = &ci_cost {
+        println!("  ci cost:");
+        println!(
+            "    target/ disk MB:              {}",
+            Measure::Mb(ci.target_mb.unwrap_or(0.0)).actual_label()
+        );
+        println!(
+            "    cold release build:           {}",
+            ci.cold_release
+                .secs
+                .map_or_else(|| String::from("n/a"), |v| format!("{v:.3} s"))
+        );
+        println!(
+            "    dev rebuild (1-line edit):    {}",
+            ci.dev_rebuild
+                .secs
+                .map_or_else(|| String::from("n/a"), |v| format!("{v:.3} s"))
+        );
+        println!(
+            "    release rebuild (1-line edit): {}",
+            ci.release_rebuild
+                .secs
+                .map_or_else(|| String::from("n/a"), |v| format!("{v:.3} s"))
+        );
+    }
     println!("  checks:");
     for check in &checks {
         println!(
@@ -981,10 +1169,12 @@ mod tests {
         assert_eq!(Measure::Secs(1.234).actual_label(), "1.234 s");
         assert_eq!(Measure::Millis(2.5).actual_label(), "2.500 ms");
         assert_eq!(Measure::Bytes(2048).actual_label(), "2048 (2.00 KiB)");
+        assert_eq!(Measure::Mb(12.5).actual_label(), "12.50 MB");
         assert_eq!(Measure::Exit(3).actual_label(), "exit 3");
         assert_eq!(Measure::None.actual_label(), "n/a");
         assert_eq!(Measure::Secs(10.0).budget_label(), "<= 10.000 s");
         assert_eq!(Measure::Bytes(1024).budget_label(), "<= 1024 (1.00 KiB)");
+        assert_eq!(Measure::Mb(12.5).budget_label(), "<= 12.50 MB");
         assert_eq!(Measure::Exit(0).budget_label(), "exit 0");
         assert_eq!(Measure::Bytes(7).to_json().to_compact(), "7");
         assert_eq!(Measure::None.to_json().to_compact(), "null");
@@ -1106,6 +1296,7 @@ require_oracle_pass = true
             bench: &None,
             oracle: &None,
             vs_blood: &None,
+            ci_cost: &None,
             checks: &[],
             passed: true,
         };
@@ -1132,5 +1323,70 @@ require_oracle_pass = true
         let text = crate::init::render_bloodrust_toml();
         let parsed = toml::parse(&text).unwrap();
         assert!(parsed.contains_key("budgets"));
+        assert!(parsed.contains_key("ci_cost"));
+    }
+
+    #[test]
+    fn ci_cost_checks_evaluate_budgets_and_failures() {
+        let cfg = dummy_config(
+            "[budgets]\nmax_target_mb = 10\nmax_cold_release_secs = 2\n\
+             max_dev_rebuild_secs = 1\nmax_release_rebuild_secs = 5\n",
+        );
+        let ci = CiCostResult {
+            target_dir: String::from("target"),
+            target_path: PathBuf::from("target"),
+            source_file: Some(String::from("src/lib.rs")),
+            target_bytes: Some(3 * 1024 * 1024),
+            target_mb: Some(3.0),
+            cold_release: StepResult {
+                command: String::from("cargo build --release"),
+                exit_code: Some(0),
+                passed: true,
+                secs: Some(4.5),
+                tail: String::new(),
+                note: None,
+            },
+            dev_rebuild: StepResult {
+                command: String::from("cargo build"),
+                exit_code: Some(0),
+                passed: true,
+                secs: Some(0.5),
+                tail: String::new(),
+                note: None,
+            },
+            release_rebuild: StepResult {
+                command: String::from("cargo build --release"),
+                exit_code: Some(1),
+                passed: false,
+                secs: Some(0.7),
+                tail: String::from("boom"),
+                note: None,
+            },
+        };
+        let mut checks = Vec::new();
+        eval_ci_cost(&ci, &cfg.budgets, &mut checks);
+        assert_eq!(checks.len(), 4);
+        let find = |name: &str| checks.iter().find(|c| c.name == name).unwrap();
+        assert_eq!(find("max_target_mb").status, Status::Pass);
+        assert_eq!(find("max_cold_release_secs").status, Status::Fail);
+        assert!(find("max_cold_release_secs").message.contains("exceeds budget"));
+        assert_eq!(find("max_dev_rebuild_secs").status, Status::Pass);
+        assert_eq!(find("max_release_rebuild_secs").status, Status::Fail);
+        assert!(find("max_release_rebuild_secs").message.contains("boom"));
+
+        let unbudgeted = dummy_config("version = 1\n");
+        let mut checks = Vec::new();
+        eval_ci_cost(&ci, &unbudgeted.budgets, &mut checks);
+        assert_eq!(checks.len(), 4);
+        assert_eq!(
+            checks.iter().filter(|c| c.status == Status::Pass).count(),
+            3,
+            "{checks:?}"
+        );
+        assert_eq!(
+            checks.iter().filter(|c| c.status == Status::Fail).count(),
+            1,
+            "{checks:?}"
+        );
     }
 }

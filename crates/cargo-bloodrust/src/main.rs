@@ -4,6 +4,7 @@
 
 mod audit;
 mod bench;
+mod ci_cost;
 mod config;
 mod exec;
 mod init;
@@ -26,7 +27,7 @@ USAGE:
 
 COMMANDS:
     init     Scaffold .cargo/config.toml, bloodrust.toml and release profiles
-    bench    Measure build, artifacts, benchmark and oracle; write proof files
+    bench    Measure build, artifacts, benchmark, oracle and CI cost; write proof files
     audit    Static and build audit for unsafe, allocations, config and deps
 
 OPTIONS:
@@ -37,24 +38,25 @@ Run `cargo bloodrust <command> --help` for command options.
 ";
 
 const INIT_HELP: &str = "\
-cargo bloodrust init [--dir PATH] [--dry-run] [--force] [--cranelift] [--wasm] [--write-profiles]
+cargo bloodrust init [--dir PATH] [--dry-run] [--force] [--cranelift] [--minimal-debug] [--wasm] [--write-profiles]
 
 Writes or updates:
-    .cargo/config.toml   fast linker (mold/lld), split-debuginfo, optional sccache snippet
-    bloodrust.toml       budgets and [build]/[artifacts]/[bench]/[oracle] commands
+    .cargo/config.toml   fast linker (mold/lld), unpacked debug info, optional sccache snippet
+    bloodrust.toml       budgets, CI-cost config and [build]/[artifacts]/[bench]/[oracle] commands
 
 Options:
     --dir PATH       Target project directory (default: .)
     --dry-run        Print actions without writing anything
     --force          Overwrite existing generated files
     --cranelift      Add the Cranelift dev backend snippet to .cargo/config.toml
+    --minimal-debug  Set [profile.dev] debug = 0 instead of \"line-tables-only\"
     --wasm           Add the size-first wasm32-unknown-unknown target snippet
-    --write-profiles Append [profile.bloodrust] and [profile.bloodrust-wasm] to Cargo.toml
-                     instead of only printing them
+    --write-profiles Append [profile.release], [profile.bloodrust] and
+                     [profile.bloodrust-wasm] to Cargo.toml instead of only printing them
 ";
 
 const BENCH_HELP: &str = "\
-cargo bloodrust bench [--config bloodrust.toml] [--json OUT] [--markdown OUT] [--runs N] [--vs-blood]
+cargo bloodrust bench [--config bloodrust.toml] [--json OUT] [--markdown OUT] [--runs N] [--vs-blood] [--ci-cost]
 
 Loads bloodrust.toml, times [build].command, measures [artifacts] binary/wasm sizes,
 runs [bench].command N times (min, median, p95), runs [oracle].command, evaluates
@@ -72,6 +74,12 @@ Options:
                  when Blood time / Rust time exceeds [blood] max_blood_ratio.
                  A kernel command may print `bloodrust-ns-per-item: X`, and the
                  parity command `bloodrust-mismatches: N`.
+
+    --ci-cost    Measure the four CI-cost rows: target/ disk MB, cold release
+                 build, dev rebuild after a 1-line edit, and release rebuild
+                 after a 1-line edit. A source file is edited with a harmless
+                 comment and always restored byte-for-byte. Also enabled by
+                 [ci_cost] enabled = true in bloodrust.toml.
 ";
 
 const AUDIT_HELP: &str = "\
@@ -186,6 +194,7 @@ fn run_init(args: &[String]) -> i32 {
             "--dry-run" => opts.dry_run = true,
             "--force" => opts.force = true,
             "--cranelift" => opts.cranelift = true,
+            "--minimal-debug" => opts.minimal_debug = true,
             "--wasm" => opts.wasm = true,
             "--write-profiles" => opts.write_profiles = true,
             other => return usage_error(&format!("unknown option `{other}`"), INIT_HELP),
@@ -217,6 +226,7 @@ fn run_bench(args: &[String]) -> i32 {
                 Err(err) => return usage_error(&err, BENCH_HELP),
             },
             "--vs-blood" => opts.vs_blood = true,
+            "--ci-cost" => opts.ci_cost = true,
             "--runs" => match reader.value_for(flag, inline) {
                 Ok(value) => match value.parse::<usize>() {
                     Ok(runs) if runs >= 1 => opts.runs = Some(runs),

@@ -53,6 +53,11 @@ pub fn round3(value: f64) -> f64 {
 /// Runs `command` through `sh -c` (or `cmd /C` on Windows) in `cwd`, capturing
 /// stdout and stderr and timing the wall clock duration.
 pub fn run_shell(command: &str, cwd: &Path) -> io::Result<RunResult> {
+    run_shell_env(command, cwd, &[])
+}
+
+/// Like [`run_shell`], with extra environment variables for the child process.
+pub fn run_shell_env(command: &str, cwd: &Path, envs: &[(&str, &str)]) -> io::Result<RunResult> {
     let mut cmd = if cfg!(windows) {
         let mut c = Command::new("cmd");
         c.args(["/C", command]);
@@ -62,6 +67,9 @@ pub fn run_shell(command: &str, cwd: &Path) -> io::Result<RunResult> {
         c.args(["-c", command]);
         c
     };
+    for (key, value) in envs {
+        cmd.env(key, value);
+    }
     cmd.current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -106,6 +114,18 @@ mod tests {
         let result = run_shell("printf 'a\\nb\\nc\\nd\\n'", Path::new(".")).unwrap();
         assert_eq!(result.output_tail(2), "c\nd");
         assert_eq!(result.output_tail(0), "");
+    }
+
+    #[test]
+    fn run_shell_env_sets_variables() {
+        let result = run_shell_env(
+            "printf %s \"$BLOODRUST_TEST_ENV\"",
+            Path::new("."),
+            &[("BLOODRUST_TEST_ENV", "yes")],
+        )
+        .unwrap();
+        assert!(result.success);
+        assert_eq!(result.stdout, "yes");
     }
 
     #[test]

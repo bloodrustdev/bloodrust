@@ -5,6 +5,10 @@ version = 1
 max_compile_secs = 300
 max_binary_bytes = 2_097_152
 max_median_ms = 1000
+max_target_mb = 2048
+max_cold_release_secs = 300
+max_dev_rebuild_secs = 120
+max_release_rebuild_secs = 120
 require_oracle_pass = true
 require_safety_comments = true
 
@@ -20,3 +24,7 @@ runs = 5
 
 [oracle]
 command = "cargo test --workspace --locked --quiet"
+
+[ci_cost]
+# Used by `cargo bloodrust bench --ci-cost`; the plain gate skips it.
+source_file = "crates/bloodrust/src/lib.rs"

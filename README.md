@@ -16,12 +16,13 @@ subcommand that enforces budgets, a GitHub Action and an AI agent plugin.
 ## Quickstart
 
 ```sh
-cargo install --git https://github.com/nuthatch-org/bloodrust cargo-bloodrust
+cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust
 cd your-project
 cargo bloodrust init --write-profiles   # bloodrust.toml, .cargo/config.toml, profiles
 $EDITOR bloodrust.toml                  # set the build, artifacts, bench and oracle commands
 cargo bloodrust audit --strict
 cargo bloodrust bench                   # writes bloodrust-proof.json and bloodrust-proof.md
+cargo bloodrust bench --ci-cost         # adds the 4 CI-cost rows: target/ MB, cold release, dev and release rebuilds
 ```
 
 A check with no configured command is reported as SKIP, not as a failure, so
@@ -31,7 +32,7 @@ The library:
 
 ```toml
 [dependencies]
-bloodrust = { git = "https://github.com/nuthatch-org/bloodrust" }
+bloodrust = { git = "https://github.com/cargopete/bloodrust" }
 ```
 
 ```rust
@@ -52,7 +53,7 @@ In CI:
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: nuthatch-org/bloodrust/action@v0.1.1
+- uses: cargopete/bloodrust/action@v0.1.1
   with:
     config: bloodrust.toml
     runs: "5"
@@ -115,7 +116,7 @@ mentions `gh pr create`, and blocks it if either fails.
 | Pain point | What bloodrust does | What it does not do |
 | --- | --- | --- |
 | Wasm size | Size-first `bloodrust-wasm` profile, `max_wasm_bytes` budget, dependency warnings | It does not run `wasm-opt` for you |
-| Incremental compile times | `init` sets up mold or lld, unpacked debug info, optional Cranelift and sccache; `max_compile_secs` budget | The gate times one build command; make it a clean build if that is what you mean to budget |
+| Incremental compile times and CI cost | `init` sets up mold or lld, unpacked debug info, `debug = "line-tables-only"` (`debug = 0` with `--minimal-debug`), thin-LTO release and fat release/wasm profiles, optional Cranelift and sccache; `bench --ci-cost` measures `target/` MB, cold release, and dev/release rebuilds after a 1-line edit | The gate times the configured commands; make `build.command` a clean build if that is what you mean to budget |
 | Property and state-machine verification | `fuzz_against_oracle` and `run_state_machine` with seed replay, no framework to add | No input shrinking, no coverage guidance, no proofs; use Miri and a fuzzer too |
 | Simpler zero-bloat primitives | No runtime dependencies in either crate | A small set on purpose, not a utility library |
 | Disciplined lifetimes and arenas | `BumpArena` ties each allocation to a mutable borrow and resets in one step; `verified_unsafe!` requires a written reason | One live allocation at a time; `Copy` values and bytes only |

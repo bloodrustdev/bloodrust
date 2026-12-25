@@ -11,6 +11,10 @@ pub struct Budgets {
     pub max_binary_bytes: Option<u64>,
     pub max_wasm_bytes: Option<u64>,
     pub max_median_ms: Option<f64>,
+    pub max_target_mb: Option<f64>,
+    pub max_cold_release_secs: Option<f64>,
+    pub max_dev_rebuild_secs: Option<f64>,
+    pub max_release_rebuild_secs: Option<f64>,
     pub require_oracle_pass: bool,
     pub require_safety_comments: bool,
 }
@@ -22,6 +26,10 @@ impl Default for Budgets {
             max_binary_bytes: None,
             max_wasm_bytes: None,
             max_median_ms: None,
+            max_target_mb: None,
+            max_cold_release_secs: None,
+            max_dev_rebuild_secs: None,
+            max_release_rebuild_secs: None,
             require_oracle_pass: true,
             require_safety_comments: true,
         }
@@ -60,12 +68,40 @@ pub struct BloodCommands {
     pub max_blood_ratio: Option<f64>,
 }
 
+/// The optional `[ci_cost]` section, used by `bench --ci-cost` (or when
+/// `enabled = true`). All fields have safe defaults for a plain Cargo project.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CiCostConfig {
+    pub enabled: bool,
+    pub target_dir: String,
+    pub source_file: Option<String>,
+    pub cold_release_command: String,
+    pub dev_rebuild_command: String,
+    pub release_rebuild_command: String,
+    pub clean: bool,
+}
+
+impl Default for CiCostConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            target_dir: String::from("target"),
+            source_file: None,
+            cold_release_command: String::from("cargo build --release"),
+            dev_rebuild_command: String::from("cargo build"),
+            release_rebuild_command: String::from("cargo build --release"),
+            clean: true,
+        }
+    }
+}
+
 /// Loaded configuration plus the project root it was loaded from.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub budgets: Budgets,
     pub commands: Commands,
     pub blood: BloodCommands,
+    pub ci_cost: CiCostConfig,
     pub path: PathBuf,
     pub root: PathBuf,
 }
@@ -107,6 +143,7 @@ pub fn parse(text: &str, path: &Path, root: PathBuf) -> Result<Config, ConfigErr
         message: e.to_string(),
     })?;
     let budgets_table = table.get("budgets").and_then(Value::as_table);
+    let ci_cost_table = table.get("ci_cost").and_then(Value::as_table);
     let commands_table = table.get("commands").and_then(Value::as_table);
     let build_table = table.get("build").and_then(Value::as_table);
     let artifacts_table = table.get("artifacts").and_then(Value::as_table);
@@ -118,6 +155,11 @@ pub fn parse(text: &str, path: &Path, root: PathBuf) -> Result<Config, ConfigErr
     budgets.max_binary_bytes = get_u64(budgets_table, &table, "max_binary_bytes", path)?;
     budgets.max_wasm_bytes = get_u64(budgets_table, &table, "max_wasm_bytes", path)?;
     budgets.max_median_ms = get_f64(budgets_table, &table, "max_median_ms", path)?;
+    budgets.max_target_mb = get_f64_ci(budgets_table, ci_cost_table, &table, "max_target_mb", path)?;
+    budgets.max_cold_release_secs = get_f64_ci(budgets_table, ci_cost_table, &table, "max_cold_release_secs", path)?;
+    budgets.max_dev_rebuild_secs = get_f64_ci(budgets_table, ci_cost_table, &table, "max_dev_rebuild_secs", path)?;
+    budgets.max_release_rebuild_secs =
+        get_f64_ci(budgets_table, ci_cost_table, &table, "max_release_rebuild_secs", path)?;
     if let Some(v) = get_bool(budgets_table, &table, "require_oracle_pass", path)? {
         budgets.require_oracle_pass = v;
     }
@@ -165,10 +207,32 @@ pub fn parse(text: &str, path: &Path, root: PathBuf) -> Result<Config, ConfigErr
         })?);
     }
 
+    let mut ci_cost = CiCostConfig::default();
+    if let Some(v) = get_section_bool(ci_cost_table, "enabled", path)? {
+        ci_cost.enabled = v;
+    }
+    if let Some(v) = get_section_bool(ci_cost_table, "clean", path)? {
+        ci_cost.clean = v;
+    }
+    if let Some(v) = get_section_string(ci_cost_table, "target_dir", path)? {
+        ci_cost.target_dir = v;
+    }
+    ci_cost.source_file = get_section_string(ci_cost_table, "source_file", path)?;
+    if let Some(v) = get_section_string(ci_cost_table, "cold_release_command", path)? {
+        ci_cost.cold_release_command = v;
+    }
+    if let Some(v) = get_section_string(ci_cost_table, "dev_rebuild_command", path)? {
+        ci_cost.dev_rebuild_command = v;
+    }
+    if let Some(v) = get_section_string(ci_cost_table, "release_rebuild_command", path)? {
+        ci_cost.release_rebuild_command = v;
+    }
+
     Ok(Config {
         budgets,
         commands,
         blood,
+        ci_cost,
         path: path.to_path_buf(),
         root,
     })
@@ -176,6 +240,29 @@ pub fn parse(text: &str, path: &Path, root: PathBuf) -> Result<Config, ConfigErr
 
 fn lookup<'a>(table: Option<&'a Table>, root: &'a Table, key: &str) -> Option<&'a Value> {
     table.and_then(|t| t.get(key)).or_else(|| root.get(key))
+}
+
+fn lookup_ci<'a>(
+    budgets: Option<&'a Table>,
+    ci_cost: Option<&'a Table>,
+    root: &'a Table,
+    key: &str,
+) -> Option<&'a Value> {
+    budgets
+        .and_then(|t| t.get(key))
+        .or_else(|| ci_cost.and_then(|t| t.get(key)))
+        .or_else(|| root.get(key))
+}
+
+fn get_section_bool(table: Option<&Table>, key: &str, path: &Path) -> Result<Option<bool>, ConfigError> {
+    match table.and_then(|t| t.get(key)) {
+        None => Ok(None),
+        Some(Value::Bool(b)) => Ok(Some(*b)),
+        Some(other) => Err(ConfigError {
+            path: path.to_path_buf(),
+            message: format!("{key} must be a boolean (got {})", other.type_name()),
+        }),
+    }
 }
 
 /// Reads a string from one section only. Command keys never fall back to the
@@ -216,7 +303,21 @@ fn get_u64(table: Option<&Table>, root: &Table, key: &str, path: &Path) -> Resul
 }
 
 fn get_f64(table: Option<&Table>, root: &Table, key: &str, path: &Path) -> Result<Option<f64>, ConfigError> {
-    match lookup(table, root, key) {
+    parse_f64(lookup(table, root, key), key, path)
+}
+
+fn get_f64_ci(
+    budgets: Option<&Table>,
+    ci_cost: Option<&Table>,
+    root: &Table,
+    key: &str,
+    path: &Path,
+) -> Result<Option<f64>, ConfigError> {
+    parse_f64(lookup_ci(budgets, ci_cost, root, key), key, path)
+}
+
+fn parse_f64(value: Option<&Value>, key: &str, path: &Path) -> Result<Option<f64>, ConfigError> {
+    match value {
         None => Ok(None),
         Some(v) => match v.as_f64() {
             Some(n) if n.is_finite() => Ok(Some(n)),
@@ -347,6 +448,65 @@ build = "make build"
         )
         .unwrap_err();
         assert!(err.message.contains("positive"), "{}", err.message);
+    }
+
+    #[test]
+    fn parses_ci_cost_section_and_budgets() {
+        let cfg = parse_ok(
+            r#"
+version = 1
+
+[budgets]
+max_target_mb = 512.5
+max_cold_release_secs = 60
+max_dev_rebuild_secs = 5
+max_release_rebuild_secs = 15
+
+[ci_cost]
+enabled = true
+clean = false
+target_dir = "build/target"
+source_file = "crates/app/src/lib.rs"
+cold_release_command = "cargo build --release --profile bloodrust"
+dev_rebuild_command = "cargo build"
+release_rebuild_command = "cargo build --release"
+"#,
+        );
+        assert_eq!(cfg.budgets.max_target_mb, Some(512.5));
+        assert_eq!(cfg.budgets.max_cold_release_secs, Some(60.0));
+        assert_eq!(cfg.budgets.max_dev_rebuild_secs, Some(5.0));
+        assert_eq!(cfg.budgets.max_release_rebuild_secs, Some(15.0));
+        assert!(cfg.ci_cost.enabled);
+        assert!(!cfg.ci_cost.clean);
+        assert_eq!(cfg.ci_cost.target_dir, "build/target");
+        assert_eq!(cfg.ci_cost.source_file.as_deref(), Some("crates/app/src/lib.rs"));
+        assert_eq!(
+            cfg.ci_cost.cold_release_command,
+            "cargo build --release --profile bloodrust"
+        );
+        assert_eq!(cfg.ci_cost.dev_rebuild_command, "cargo build");
+        assert_eq!(cfg.ci_cost.release_rebuild_command, "cargo build --release");
+    }
+
+    #[test]
+    fn ci_cost_defaults_and_ci_section_budgets() {
+        let cfg = parse_ok("[ci_cost]\nmax_target_mb = 100\nmax_cold_release_secs = 30\n");
+        assert!(!cfg.ci_cost.enabled);
+        assert!(cfg.ci_cost.clean);
+        assert_eq!(cfg.ci_cost.target_dir, "target");
+        assert_eq!(cfg.ci_cost.source_file, None);
+        assert_eq!(cfg.ci_cost.cold_release_command, "cargo build --release");
+        assert_eq!(cfg.ci_cost.dev_rebuild_command, "cargo build");
+        assert_eq!(cfg.ci_cost.release_rebuild_command, "cargo build --release");
+        assert_eq!(cfg.budgets.max_target_mb, Some(100.0));
+        assert_eq!(cfg.budgets.max_cold_release_secs, Some(30.0));
+        let err = parse(
+            "[ci_cost]\nenabled = \"yes\"\n",
+            Path::new("c.toml"),
+            PathBuf::from("."),
+        )
+        .unwrap_err();
+        assert!(err.message.contains("must be a boolean"), "{}", err.message);
     }
 
     #[test]
