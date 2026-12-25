@@ -1,0 +1,12 @@
+[package]
+name = "bloodrust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Zero-dependency bare-metal primitives for fast, verifiable Rust: bump arena, zero-copy bytes, verified_unsafe!, differential oracle and state-machine runners."
+keywords = ["arena", "fuzzing", "oracle", "performance", "no-bloat"]
+categories = ["development-tools", "data-structures", "no-std"]
+
+[dependencies]

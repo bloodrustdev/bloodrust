@@ -1,0 +1,33 @@
+# Design
+
+## Goals
+
+- Claims about speed and size come with a command that reproduces them.
+- No runtime dependencies, so the tool does not add the bloat it reports.
+- Plain files in, plain files out: TOML config, JSON and Markdown proofs.
+
+## Choices
+
+**Hand-written TOML and JSON.** Keeps the CLI free of dependencies and quick to
+build. The cost is that only a TOML subset is supported.
+
+**Textual audit.** No `syn`, so it is fast and works on code that does not
+compile. It can report false positives, which is why only missing safety
+comments and oversize artifacts are errors.
+
+**Absolute budgets.** A limit in the repository is easy to review. Comparing
+against a stored baseline needs stable hardware, which shared CI runners do not
+provide. Set time budgets with headroom.
+
+**Safe arena API.** `alloc_bytes` takes `&mut self`, so the borrow checker stops
+a grow or reset while an allocation is alive. The cost is one live allocation at
+a time.
+
+**`verified_unsafe!` is a speed bump, not a proof.** It forces a written reason
+and debug preconditions. Soundness still has to be checked with review, Miri and
+fuzzing. The body is inside `unsafe`, so keep it small.
+
+## Not in v0.1.0
+
+Baseline comparison, signed proofs, shrinking, Windows testing of the CLI, and
+publishing to crates.io.

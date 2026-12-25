@@ -1,0 +1,25 @@
+[workspace]
+members = ["crates/bloodrust", "crates/cargo-bloodrust"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nuthatch-org/bloodrust"
+rust-version = "1.81"
+
+[profile.bloodrust]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.bloodrust-wasm]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

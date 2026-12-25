@@ -1,0 +1,84 @@
+name: bloodrust-gate
+description: Audit a Rust project and fail the job when a bloodrust budget or oracle check fails.
+author: Petko Pavlovski
+
+inputs:
+  config:
+    description: Path to bloodrust.toml, relative to the workspace.
+    default: bloodrust.toml
+  runs:
+    description: Number of benchmark runs (overrides [bench].runs).
+    default: "5"
+  strict-audit:
+    description: Fail when the audit reports errors.
+    default: "true"
+  fail-on-regression:
+    description: Fail when a latency, binary or wasm size, compile time or oracle parity check fails.
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Install cargo-bloodrust
+      shell: bash
+      run: |
+        CARGO_TARGET_DIR="$RUNNER_TEMP/bloodrust-build" cargo install --locked \
+          --path "$GITHUB_ACTION_PATH/../crates/cargo-bloodrust" \
+          --root "$RUNNER_TEMP/bloodrust"
+
+    - name: Audit and bench
+      shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        RUNS: ${{ inputs.runs }}
+        STRICT_AUDIT: ${{ inputs.strict-audit }}
+        FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+      run: |
+        # The runner starts bash with -e; failures are collected and reported below.
+        set +e -uo pipefail
+        bin="$RUNNER_TEMP/bloodrust/bin/cargo-bloodrust"
+        out="$(mktemp -d "$RUNNER_TEMP/bloodrust-proof.XXXXXX")"
+        status=0
+
+        audit_args=(audit --dir "$(dirname -- "$CONFIG")")
+        if [ "$STRICT_AUDIT" = "true" ]; then
+          audit_args+=(--strict)
+        fi
+        "$bin" "${audit_args[@]}" | tee "$out/audit.txt"
+        audit_code=${PIPESTATUS[0]}
+        if [ "$audit_code" -ne 0 ]; then
+          echo "::error::bloodrust audit failed (exit $audit_code)"
+          status=1
+        fi
+
+        "$bin" bench --config "$CONFIG" --runs "$RUNS" \
+          --json "$out/bloodrust-proof.json" --markdown "$out/bloodrust-proof.md"
+        bench_code=$?
+
+        {
+          if [ -f "$out/bloodrust-proof.md" ]; then
+            cat "$out/bloodrust-proof.md"
+          else
+            echo "# bloodrust proof card"
+            echo
+            echo "No proof card was produced (bench exit $bench_code)."
+          fi
+          echo
+          echo "<details><summary>Audit report</summary>"
+          echo
+          echo '```text'
+          cat "$out/audit.txt"
+          echo '```'
+          echo
+          echo "</details>"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        # Exit 1 means a budget or oracle check failed. Any other non-zero code is
+        # a broken setup and always fails the job.
+        if [ "$bench_code" -eq 1 ] && [ "$FAIL_ON_REGRESSION" != "true" ]; then
+          echo "::warning::bloodrust budget checks failed (fail-on-regression is off)"
+        elif [ "$bench_code" -ne 0 ]; then
+          echo "::error::bloodrust bench failed (exit $bench_code)"
+          status=1
+        fi
+        exit "$status"

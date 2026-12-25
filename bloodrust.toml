@@ -1,0 +1,22 @@
+# Budgets for this repository. CI runs them through ./action.
+version = 1
+
+[budgets]
+max_compile_secs = 300
+max_binary_bytes = 2_097_152
+max_median_ms = 1000
+require_oracle_pass = true
+require_safety_comments = true
+
+[build]
+command = "cargo build --release --workspace --locked"
+
+[artifacts]
+binary = "target/release/cargo-bloodrust"
+
+[bench]
+command = "./target/release/cargo-bloodrust audit --dir ."
+runs = 5
+
+[oracle]
+command = "cargo test --workspace --locked --quiet"

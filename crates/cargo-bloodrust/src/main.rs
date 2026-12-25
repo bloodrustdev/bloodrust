@@ -1,0 +1,294 @@
+//! `cargo-bloodrust`: the proof-gate CLI for the bloodrust toolkit.
+//!
+//! Works both as `cargo-bloodrust <command>` and `cargo bloodrust <command>`.
+
+mod audit;
+mod bench;
+mod config;
+mod exec;
+mod init;
+mod json;
+mod toml;
+mod util;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+const HELP: &str = "\
+cargo-bloodrust: fast Rust budgets, audits and proof cards
+
+USAGE:
+    cargo bloodrust <command> [options]
+    cargo-bloodrust <command> [options]
+
+COMMANDS:
+    init     Scaffold .cargo/config.toml, bloodrust.toml and release profiles
+    bench    Measure build, artifacts, benchmark and oracle; write proof files
+    audit    Static and build audit for unsafe, allocations, config and deps
+
+OPTIONS:
+    -h, --help       Show this help
+    -V, --version    Show version
+
+Run `cargo bloodrust <command> --help` for command options.
+";
+
+const INIT_HELP: &str = "\
+cargo bloodrust init [--dir PATH] [--dry-run] [--force] [--cranelift] [--wasm] [--write-profiles]
+
+Writes or updates:
+    .cargo/config.toml   fast linker (mold/lld), split-debuginfo, optional sccache snippet
+    bloodrust.toml       budgets and [build]/[artifacts]/[bench]/[oracle] commands
+
+Options:
+    --dir PATH       Target project directory (default: .)
+    --dry-run        Print actions without writing anything
+    --force          Overwrite existing generated files
+    --cranelift      Add the Cranelift dev backend snippet to .cargo/config.toml
+    --wasm           Add the size-first wasm32-unknown-unknown target snippet
+    --write-profiles Append [profile.bloodrust] and [profile.bloodrust-wasm] to Cargo.toml
+                     instead of only printing them
+";
+
+const BENCH_HELP: &str = "\
+cargo bloodrust bench [--config bloodrust.toml] [--json OUT] [--markdown OUT] [--runs N]
+
+Loads bloodrust.toml, times [build].command, measures [artifacts] binary/wasm sizes,
+runs [bench].command N times (min, median, p95), runs [oracle].command, evaluates
+all budgets and writes a JSON proof plus a Markdown proof card. Exits non-zero if
+any budget fails.
+
+Options:
+    --config PATH     Config file (default: bloodrust.toml)
+    --json OUT        JSON proof path (default: <config dir>/bloodrust-proof.json)
+    --markdown OUT    Markdown proof card path (default: <config dir>/bloodrust-proof.md)
+    --runs N          Override [bench].runs for this run
+";
+
+const AUDIT_HELP: &str = "\
+cargo bloodrust audit [--dir PATH] [--json] [--strict]
+
+Flags unsafe blocks/functions without a nearby // SAFETY: comment, allocation
+smells inside loops, missing fast-linker/LTO/wasm-size settings, heavy
+dependencies with lean alternatives, and artifact sizes over budgets.
+
+Options:
+    --dir PATH    Project directory to audit (default: .)
+    --json        Emit a single JSON report on stdout
+    --strict      Exit non-zero when errors are found
+";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let code = dispatch(&args);
+    ExitCode::from(code as u8)
+}
+
+fn dispatch(args: &[String]) -> i32 {
+    let mut idx = 0usize;
+    // `cargo bloodrust ...` passes the subcommand name as the first argument.
+    if args.first().map(String::as_str) == Some("bloodrust") {
+        idx = 1;
+    }
+    let Some(command) = args.get(idx).map(String::as_str) else {
+        print!("{HELP}");
+        return 0;
+    };
+    let rest = &args[idx + 1..];
+    match command {
+        "-h" | "--help" | "help" => {
+            if let Some(sub) = rest.first().map(String::as_str) {
+                match sub {
+                    "init" => print!("{INIT_HELP}"),
+                    "bench" => print!("{BENCH_HELP}"),
+                    "audit" => print!("{AUDIT_HELP}"),
+                    _ => print!("{HELP}"),
+                }
+            } else {
+                print!("{HELP}");
+            }
+            0
+        }
+        "-V" | "--version" | "version" => {
+            println!("cargo-bloodrust {VERSION}");
+            0
+        }
+        "init" => run_init(rest),
+        "bench" => run_bench(rest),
+        "audit" => run_audit(rest),
+        other => {
+            eprintln!("error: unknown command `{other}`");
+            eprintln!("Run `cargo bloodrust --help` for usage.");
+            2
+        }
+    }
+}
+
+struct ArgReader<'a> {
+    args: &'a [String],
+    pos: usize,
+}
+
+impl<'a> ArgReader<'a> {
+    fn new(args: &'a [String]) -> Self {
+        Self { args, pos: 0 }
+    }
+
+    fn next(&mut self) -> Option<&'a str> {
+        let value = self.args.get(self.pos).map(String::as_str);
+        if value.is_some() {
+            self.pos += 1;
+        }
+        value
+    }
+
+    fn value_for(&mut self, flag: &str, inline: Option<&str>) -> Result<String, String> {
+        match inline {
+            Some(v) => Ok(v.to_owned()),
+            None => self
+                .next()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("option `{flag}` requires a value")),
+        }
+    }
+}
+
+fn split_flag(arg: &str) -> (&str, Option<&str>) {
+    match arg.split_once('=') {
+        Some((flag, value)) => (flag, Some(value)),
+        None => (arg, None),
+    }
+}
+
+fn run_init(args: &[String]) -> i32 {
+    let mut opts = init::InitOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{INIT_HELP}");
+                return 0;
+            }
+            "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.dir = PathBuf::from(value),
+                Err(err) => return usage_error(&err, INIT_HELP),
+            },
+            "--dry-run" => opts.dry_run = true,
+            "--force" => opts.force = true,
+            "--cranelift" => opts.cranelift = true,
+            "--wasm" => opts.wasm = true,
+            "--write-profiles" => opts.write_profiles = true,
+            other => return usage_error(&format!("unknown option `{other}`"), INIT_HELP),
+        }
+    }
+    init::run(&opts)
+}
+
+fn run_bench(args: &[String]) -> i32 {
+    let mut opts = bench::BenchOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{BENCH_HELP}");
+                return 0;
+            }
+            "--config" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.config = PathBuf::from(value),
+                Err(err) => return usage_error(&err, BENCH_HELP),
+            },
+            "--json" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.json_out = Some(PathBuf::from(value)),
+                Err(err) => return usage_error(&err, BENCH_HELP),
+            },
+            "--markdown" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.markdown_out = Some(PathBuf::from(value)),
+                Err(err) => return usage_error(&err, BENCH_HELP),
+            },
+            "--runs" => match reader.value_for(flag, inline) {
+                Ok(value) => match value.parse::<usize>() {
+                    Ok(runs) if runs >= 1 => opts.runs = Some(runs),
+                    _ => return usage_error("`--runs` must be a positive integer", BENCH_HELP),
+                },
+                Err(err) => return usage_error(&err, BENCH_HELP),
+            },
+            other => return usage_error(&format!("unknown option `{other}`"), BENCH_HELP),
+        }
+    }
+    bench::run(&opts)
+}
+
+fn run_audit(args: &[String]) -> i32 {
+    let mut opts = audit::AuditOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{AUDIT_HELP}");
+                return 0;
+            }
+            "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.dir = PathBuf::from(value),
+                Err(err) => return usage_error(&err, AUDIT_HELP),
+            },
+            "--json" => opts.json = true,
+            "--strict" => opts.strict = true,
+            other => return usage_error(&format!("unknown option `{other}`"), AUDIT_HELP),
+        }
+    }
+    audit::run(&opts)
+}
+
+fn usage_error(message: &str, help: &str) -> i32 {
+    eprintln!("error: {message}");
+    eprintln!();
+    eprint!("{help}");
+    2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatch_strips_optional_cargo_subcommand_name() {
+        assert_eq!(dispatch(&["bloodrust".to_owned(), "--version".to_owned()]), 0);
+        assert_eq!(dispatch(&["--version".to_owned()]), 0);
+    }
+
+    #[test]
+    fn dispatch_handles_help_and_unknown_commands() {
+        assert_eq!(dispatch(&["--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["help".to_owned(), "init".to_owned()]), 0);
+        assert_eq!(
+            dispatch(&["bloodrust".to_owned(), "audit".to_owned(), "--help".to_owned()]),
+            0
+        );
+        assert_eq!(dispatch(&["nope".to_owned()]), 2);
+        assert_eq!(dispatch(&[]), 0);
+    }
+
+    #[test]
+    fn flag_parsing_helpers() {
+        assert_eq!(split_flag("--dir=/tmp/x"), ("--dir", Some("/tmp/x")));
+        assert_eq!(split_flag("--dry-run"), ("--dry-run", None));
+        let args = vec![String::from("--dir"), String::from("proj")];
+        let mut reader = ArgReader::new(&args);
+        let flag = reader.next().unwrap();
+        assert_eq!(reader.value_for(flag, None).unwrap(), "proj");
+        assert!(reader.value_for("--dir", None).is_err());
+    }
+
+    #[test]
+    fn init_and_audit_usage_errors_return_two() {
+        assert_eq!(dispatch(&["init".to_owned(), "--bogus".to_owned()]), 2);
+        assert_eq!(dispatch(&["audit".to_owned(), "--dir".to_owned()]), 2);
+        assert_eq!(dispatch(&["bench".to_owned(), "--runs".to_owned(), "0".to_owned()]), 2);
+        assert_eq!(dispatch(&["bench".to_owned(), "--runs=abc".to_owned()]), 2);
+    }
+}

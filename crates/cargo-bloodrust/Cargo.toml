@@ -1,0 +1,17 @@
+[package]
+name = "cargo-bloodrust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Proof-gate CLI for bloodrust: scaffold fast builds, audit unsafe and bloat, and emit verifiable benchmark/budget proofs."
+keywords = ["cargo", "benchmark", "audit", "performance", "wasm"]
+categories = ["command-line-utilities", "development-tools"]
+readme = "../../README.md"
+
+[[bin]]
+name = "cargo-bloodrust"
+path = "src/main.rs"
+
+[dependencies]

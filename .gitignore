@@ -1,0 +1,4 @@
+/target
+**/*.rs.bk
+bloodrust-proof.json
+bloodrust-proof.md
