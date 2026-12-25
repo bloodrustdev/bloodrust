@@ -4,8 +4,15 @@ version = 4
 
 [[package]]
 name = "bloodrust"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "cargo-bloodrust"
-version = "0.1.0"
+version = "0.1.1"
+
+[[package]]
+name = "evm-log-hybrid"
+version = "0.1.1"
+dependencies = [
+ "bloodrust",
+]

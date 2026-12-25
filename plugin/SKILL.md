@@ -1,7 +1,7 @@
 ---
 name: bloodrust
 description: Make a Rust project faster and smaller in four stages, then prove it with an oracle, Miri or fuzzing, and a reproducible benchmark. Use for /bloodrust, or when asked to optimise Rust build time, binary or wasm size, or a hot path.
-version: 0.1.0
+version: 0.1.1
 ---
 
 # /bloodrust

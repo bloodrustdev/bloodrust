@@ -1,0 +1,55 @@
+// Batched ERC-20 Transfer(address,address,uint256) decoder.
+//
+// Mirrors `decode_rust` in ../src/lib.rs byte for byte. Layout per log `i`:
+//   topic_counts[i]        number of topics (Transfer needs exactly 3)
+//   data_lens[i]           data length in bytes (Transfer needs exactly 32)
+//   topics[i*96 .. +96]    topic0, topic1 (from), topic2 (to)
+//   data[i*32 .. +32]      value, big endian
+// Each decoded transfer is one 80 byte row in `out`:
+//   index u32 LE | from 20 | to 20 | value 32 | 4 zero bytes
+// Returns the number of rows, or u64 max when the buffer lengths disagree.
+
+namespace evm_log;
+
+const BAD_LENGTH: u64 = 18446744073709551615u64
+
+/// True when `t[at..at + 12]` is zero (ABI padding of an indexed address).
+fn padded(t: [u8], at: u64) -> bool {
+    std.bytes.load_u64_le(t, at) == 0u64 && std.bytes.load_u32_le(t, at + 8u64) == 0u32
+}
+
+/// True when `t[at..at + 32]` is keccak256("Transfer(address,address,uint256)").
+fn is_transfer(t: [u8], at: u64) -> bool {
+    std.bytes.load_u64_le(t, at) == 0x9bc8e21bad52f2ddu64
+        && std.bytes.load_u64_le(t, at + 8u64) == 0xaa8d37fc68b0c269u64
+        && std.bytes.load_u64_le(t, at + 16u64) == 0x16a1c463f1a72b95u64
+        && std.bytes.load_u64_le(t, at + 24u64) == 0xefb323f54d5af528u64
+}
+
+@export("bloodrust_evm_log_decode")
+pub fn decode(topic_counts: [u8], data_lens: [u8], topics: [u8], data: [u8], mut out: [u8]) -> u64 {
+    let n: u64 = topic_counts.len()
+    if data_lens.len() != n || topics.len() != n * 96u64 || data.len() != n * 32u64 || out.len() < n * 80u64 {
+        return BAD_LENGTH
+    }
+    let rows: u64 = 0u64
+    for i in 0u64..n {
+        if topic_counts[i] == 3u8 && data_lens[i] == 32u8 {
+            let t: u64 = i * 96u64
+            if is_transfer(topics, t) && padded(topics, t + 32u64) && padded(topics, t + 64u64) {
+                let row: u64 = rows * 80u64
+                let index: u32 = i.to_u32()
+                out[row] = index.to_u8()
+                out[row + 1u64] = (index >> 8u32).to_u8()
+                out[row + 2u64] = (index >> 16u32).to_u8()
+                out[row + 3u64] = (index >> 24u32).to_u8()
+                std.slice.copy_bytes(mut out[row + 4u64..row + 24u64], topics[t + 44u64..t + 64u64])
+                std.slice.copy_bytes(mut out[row + 24u64..row + 44u64], topics[t + 76u64..t + 96u64])
+                std.slice.copy_bytes(mut out[row + 44u64..row + 76u64], data[i * 32u64..i * 32u64 + 32u64])
+                std.slice.copy_bytes(mut out[row + 76u64..row + 80u64], b"\0\0\0\0")
+                rows += 1u64
+            }
+        }
+    }
+    rows
+}

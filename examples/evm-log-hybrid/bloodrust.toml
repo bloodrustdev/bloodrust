@@ -1,0 +1,16 @@
+# cargo bloodrust bench --vs-blood --config examples/evm-log-hybrid/bloodrust.toml
+# Needs `blood` v0.0.22.
+version = 1
+
+[build]
+command = "cargo build --release -p evm-log-hybrid --features blood-kernels"
+
+[bench]
+runs = 5
+
+[blood]
+rust_cmd = "../../target/release/evm-log-hybrid --kernel rust"
+blood_cmd = "../../target/release/evm-log-hybrid --kernel blood"
+parity_cmd = "../../target/release/evm-log-hybrid --parity"
+# Blood time divided by Rust time. Loose on purpose: a regression guard.
+max_blood_ratio = 2.5

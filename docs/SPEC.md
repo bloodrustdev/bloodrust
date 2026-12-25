@@ -1,4 +1,4 @@
-# bloodrust specification, v0.1.0
+# bloodrust specification, v0.1.1
 
 ## Commands
 
@@ -9,7 +9,7 @@ Options take a value as `--flag value` or `--flag=value`.
 | --- | --- |
 | `init` | `--dir PATH`, `--dry-run`, `--force`, `--cranelift`, `--wasm`, `--write-profiles` |
 | `audit` | `--dir PATH`, `--json`, `--strict` |
-| `bench` | `--config PATH`, `--json OUT`, `--markdown OUT`, `--runs N` |
+| `bench` | `--config PATH`, `--json OUT`, `--markdown OUT`, `--runs N`, `--vs-blood` |
 
 Exit codes:
 
@@ -44,6 +44,9 @@ The parser supports the TOML subset needed for this file and `Cargo.toml`.
 | `bench.command` | string | Run `bench.runs` times; each run is timed |
 | `bench.runs` | integer, default 5 | At least 1 |
 | `oracle.command` | string | Run once; must exit 0 |
+| `blood.rust_cmd`, `blood.blood_cmd` | string | Kernel commands, run by `--vs-blood` |
+| `blood.parity_cmd` | string | Differential oracle, run by `--vs-blood` |
+| `blood.max_blood_ratio` | number, optional | Limit for Blood time / Rust time |
 
 Commands run through `sh -c` (`cmd /C` on Windows) in the config file's
 directory. The order is build, artifact sizes, bench, oracle.
@@ -66,6 +69,25 @@ unless `--json` or `--markdown` is given. The JSON has `schema`
 `rustc`, `git_commit`, `config`, `root`, `runs`, `budgets`, `build`,
 `artifacts`, `bench` (all samples, `min_ms`, `median_ms`, `p95_ms`), `oracle`,
 `checks` and `passed`. A proof records one run on one machine; it is not signed.
+
+## `bench --vs-blood`
+
+Without the flag the `[blood]` section is ignored. With it, `rust_cmd`,
+`blood_cmd` and `parity_cmd` are all required (exit 2 otherwise). After the
+ordinary measurements the two kernel commands run `bench.runs` times each,
+alternating, then `parity_cmd` runs once.
+
+- A kernel command may print `bloodrust-ns-per-item: X`. When every run of both
+  does, the medians of those are compared; otherwise wall-clock time is.
+- `parity_cmd` must exit 0. A `bloodrust-mismatches: N` line with `N > 0` also
+  fails it. `require_oracle_pass` does not relax this.
+- A failing kernel command fails the run and leaves no ratio, which also fails
+  `max_blood_ratio`.
+
+The proof JSON gains `vs_blood` (`null` without the flag) with `unit`, `rust`,
+`blood`, `blood_over_rust`, `max_blood_ratio` and `parity`; the proof card
+gains a "Rust vs Blood" table. Parity is as strong as `parity_cmd`: the tool
+does not compare kernel outputs itself.
 
 ## `audit`
 
@@ -94,6 +116,21 @@ loop is reported like a deep clone. JSON output uses schema `bloodrust-audit/v1`
 | `verified_unsafe!` | Reason literal must start with `SAFETY: ` and be non-empty, checked at compile time; preconditions are `debug_assert!`ed, so they vanish in release builds |
 | `oracle` | `SeededRng` (xorshift64*, not cryptographic), `assert_oracle_parity`, `fuzz_against_oracle` |
 | `state_machine` | `StateMachine` trait and `run_state_machine`, returning seed, step, action and history on failure |
+
+## `blood_ffi`
+
+| Item | Contract |
+| --- | --- |
+| `BloodSlice`, `BloodSliceMut` | `repr(C)` borrowed `(ptr, len)`, matching Blood `[u8]` and `mut [u8]` |
+| `EvmLogBatch` | `repr(C)` structure-of-arrays log batch; lengths checked on construction |
+| `BloodStatus`, `BloodError`, `check_return` | Map a return value and `blood_last_trap_code()` to a `Result` |
+| `build::StaticKernel` | From `build.rs`: `blood build . --release --emit staticlib`, then link directives |
+
+`StaticKernel` finds the compiler through `BLOOD`, `PATH`, then the newest
+directory in `~/.blood/toolchains/`. It was verified with Blood v0.0.22 on
+Linux x86-64 only. A Blood package with `@export` must declare the symbols in
+`package.blood` (`ffi: Ffi { symbols: [...] }`). Linking two such archives into
+one binary has not been tried.
 
 ## GitHub Action
 

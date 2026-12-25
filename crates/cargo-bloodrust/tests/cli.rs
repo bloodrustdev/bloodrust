@@ -183,6 +183,83 @@ fn bench_without_config_is_a_usage_error() {
     assert_code(&project.run(&["bench"]), 2);
 }
 
+/// A project whose "kernels" are shell commands with fixed reported times.
+#[cfg(unix)]
+fn vs_blood_project(name: &str, rust_ns: &str, blood_ns: &str, parity: &str) -> Project {
+    let project = Project::new(name);
+    project.write(
+        "bloodrust.toml",
+        &format!(
+            "[bench]\nruns = 3\n[blood]\nrust_cmd = \"echo 'bloodrust-ns-per-item: {rust_ns}'\"\n\
+             blood_cmd = \"echo 'bloodrust-ns-per-item: {blood_ns}'\"\nparity_cmd = \"{parity}\"\n\
+             max_blood_ratio = 1.5\n"
+        ),
+    );
+    project
+}
+
+#[cfg(unix)]
+#[test]
+fn bench_vs_blood_pass_writes_comparison() {
+    let project = vs_blood_project("vs-pass", "10", "5", "echo 'bloodrust-mismatches: 0'");
+    let out = project.run(&["bench", "--vs-blood"]);
+    assert_code(&out, 0);
+    let text = stdout(&out);
+    assert!(
+        text.contains("result: PASS") && text.contains("Rust vs Blood"),
+        "{text}"
+    );
+    let json = project.read("bloodrust-proof.json");
+    for field in ["\"unit\": \"ns/item\"", "\"blood_over_rust\": 0.5", "\"mismatches\": 0"] {
+        assert!(json.contains(field), "missing {field} in {json}");
+    }
+    let md = project.read("bloodrust-proof.md");
+    assert!(
+        md.contains("| Rust | 10.000 |") && md.contains("| Blood | 5.000 |"),
+        "{md}"
+    );
+    assert!(md.contains("Differential oracle: PASS, 0 mismatches"), "{md}");
+}
+
+#[cfg(unix)]
+#[test]
+fn bench_vs_blood_fails_on_parity_mismatch() {
+    // Both a reported mismatch with exit 0 and a failing exit code must fail.
+    for parity in ["echo 'bloodrust-mismatches: 3'", "exit 1"] {
+        let project = vs_blood_project("vs-parity", "10", "5", parity);
+        let out = project.run(&["bench", "--vs-blood"]);
+        assert_code(&out, 1);
+        assert!(stdout(&out).contains("FAIL  blood parity"), "{}", stdout(&out));
+        assert!(project.read("bloodrust-proof.json").contains("\"passed\": false"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn bench_vs_blood_fails_on_ratio_regression_and_broken_kernel() {
+    let slow = vs_blood_project("vs-slow", "10", "20", "true");
+    let out = slow.run(&["bench", "--vs-blood"]);
+    assert_code(&out, 1);
+    assert!(stdout(&out).contains("FAIL  max_blood_ratio"), "{}", stdout(&out));
+    assert!(slow.read("bloodrust-proof.md").contains("2.000 exceeds budget 1.500"));
+
+    let broken = vs_blood_project("vs-broken", "10", "5", "true");
+    let config = broken
+        .read("bloodrust.toml")
+        .replace("echo 'bloodrust-ns-per-item: 5'", "exit 7");
+    broken.write("bloodrust.toml", &config);
+    let out = broken.run(&["bench", "--vs-blood"]);
+    assert_code(&out, 1);
+    assert!(stdout(&out).contains("FAIL  blood kernel"), "{}", stdout(&out));
+}
+
+#[test]
+fn bench_vs_blood_without_commands_is_a_usage_error() {
+    let project = Project::new("vs-none");
+    project.write("bloodrust.toml", "version = 1\n");
+    assert_code(&project.run(&["bench", "--vs-blood"]), 2);
+}
+
 #[test]
 fn audit_passes_clean_code() {
     let project = clean_project(

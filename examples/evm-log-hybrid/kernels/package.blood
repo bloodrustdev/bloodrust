@@ -1,0 +1,5 @@
+Package {
+    name: "evm_log"
+    version: "0.1.1"
+    ffi: Ffi { symbols: ["bloodrust_evm_log_decode"] }
+}

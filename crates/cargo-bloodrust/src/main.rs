@@ -10,6 +10,7 @@ mod init;
 mod json;
 mod toml;
 mod util;
+mod vsblood;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -53,7 +54,7 @@ Options:
 ";
 
 const BENCH_HELP: &str = "\
-cargo bloodrust bench [--config bloodrust.toml] [--json OUT] [--markdown OUT] [--runs N]
+cargo bloodrust bench [--config bloodrust.toml] [--json OUT] [--markdown OUT] [--runs N] [--vs-blood]
 
 Loads bloodrust.toml, times [build].command, measures [artifacts] binary/wasm sizes,
 runs [bench].command N times (min, median, p95), runs [oracle].command, evaluates
@@ -65,6 +66,12 @@ Options:
     --json OUT        JSON proof path (default: <config dir>/bloodrust-proof.json)
     --markdown OUT    Markdown proof card path (default: <config dir>/bloodrust-proof.md)
     --runs N          Override [bench].runs for this run
+
+    --vs-blood   Also run [blood] rust_cmd and blood_cmd --runs times each, then
+                 parity_cmd (all three required). Fails on parity mismatches or
+                 when Blood time / Rust time exceeds [blood] max_blood_ratio.
+                 A kernel command may print `bloodrust-ns-per-item: X`, and the
+                 parity command `bloodrust-mismatches: N`.
 ";
 
 const AUDIT_HELP: &str = "\
@@ -209,6 +216,7 @@ fn run_bench(args: &[String]) -> i32 {
                 Ok(value) => opts.markdown_out = Some(PathBuf::from(value)),
                 Err(err) => return usage_error(&err, BENCH_HELP),
             },
+            "--vs-blood" => opts.vs_blood = true,
             "--runs" => match reader.value_for(flag, inline) {
                 Ok(value) => match value.parse::<usize>() {
                     Ok(runs) if runs >= 1 => opts.runs = Some(runs),

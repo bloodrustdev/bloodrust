@@ -1,4 +1,4 @@
-# Verification of bloodrust v0.1.0
+# Verification of bloodrust v0.1.1
 
 Run from the repository root.
 
@@ -13,7 +13,16 @@ cargo +nightly miri test -p bloodrust --lib
 ./target/release/cargo-bloodrust bench
 ```
 
-The same checks run in `.github/workflows/ci.yml`. The budgets for this
-repository are in `bloodrust.toml`.
+With Blood v0.0.22 installed, also verify the static link and the hybrid gate:
+
+```sh
+cargo test --release -p evm-log-hybrid --features blood-kernels
+cargo clippy -p evm-log-hybrid --all-targets --features blood-kernels -- -D warnings
+./target/release/cargo-bloodrust bench --vs-blood --config examples/evm-log-hybrid/bloodrust.toml
+```
+
+CI runs without Blood, so these three are local only. The other checks run in
+`.github/workflows/ci.yml`. The budgets for this repository are in
+`bloodrust.toml`.
 
 To verify your own change, start from [plugin/verify.md](plugin/verify.md).

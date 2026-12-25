@@ -5,6 +5,7 @@ use crate::config::{self, Budgets, Config, DEFAULT_CONFIG_NAME, DEFAULT_PROOF_JS
 use crate::exec::run_shell;
 use crate::json::Json;
 use crate::util::{git_commit, human_bytes, markdown_cell, median, min_sample, now_unix, p95, rustc_version};
+use crate::vsblood::{self, Comparison};
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
@@ -19,6 +20,7 @@ pub struct BenchOptions {
     pub json_out: Option<PathBuf>,
     pub markdown_out: Option<PathBuf>,
     pub runs: Option<usize>,
+    pub vs_blood: bool,
 }
 
 impl Default for BenchOptions {
@@ -28,6 +30,7 @@ impl Default for BenchOptions {
             json_out: None,
             markdown_out: None,
             runs: None,
+            vs_blood: false,
         }
     }
 }
@@ -63,13 +66,14 @@ enum Measure {
     Millis(f64),
     Bytes(u64),
     Exit(i32),
+    Ratio(f64),
     None,
 }
 
 impl Measure {
     fn to_json(&self) -> Json {
         match self {
-            Measure::Secs(v) | Measure::Millis(v) => Json::Float(*v),
+            Measure::Secs(v) | Measure::Millis(v) | Measure::Ratio(v) => Json::Float(*v),
             Measure::Bytes(v) => Json::Uint(*v),
             Measure::Exit(v) => Json::Int(*v as i64),
             Measure::None => Json::Null,
@@ -82,6 +86,7 @@ impl Measure {
             Measure::Millis(v) => format!("{v:.3} ms"),
             Measure::Bytes(v) => format!("{} ({})", v, human_bytes(*v)),
             Measure::Exit(v) => format!("exit {v}"),
+            Measure::Ratio(v) => format!("{v:.3}x"),
             Measure::None => String::from("n/a"),
         }
     }
@@ -92,6 +97,7 @@ impl Measure {
             Measure::Millis(v) => format!("<= {v:.3} ms"),
             Measure::Bytes(v) => format!("<= {} ({})", v, human_bytes(*v)),
             Measure::Exit(v) => format!("exit {v}"),
+            Measure::Ratio(v) => format!("<= {v:.3}x"),
             Measure::None => String::from("n/a"),
         }
     }
@@ -429,6 +435,48 @@ fn eval_budgets(
     checks
 }
 
+fn eval_vs_blood(vs: &Comparison, checks: &mut Vec<Check>) {
+    for (name, kernel) in [("rust kernel", &vs.rust), ("blood kernel", &vs.blood)] {
+        checks.push(Check {
+            name,
+            status: if kernel.failure.is_none() {
+                Status::Pass
+            } else {
+                Status::Fail
+            },
+            actual: Measure::Exit(i32::from(kernel.failure.is_some())),
+            budget: Measure::Exit(0),
+            message: kernel.failure.clone().unwrap_or_default(),
+        });
+    }
+    checks.push(Check {
+        name: "blood parity",
+        status: if vs.parity.passed { Status::Pass } else { Status::Fail },
+        actual: Measure::Exit(vs.parity.exit_code.unwrap_or(-1)),
+        budget: Measure::Exit(0),
+        message: if vs.parity.passed {
+            String::new()
+        } else {
+            vs.parity.tail.clone()
+        },
+    });
+    if let Some(limit) = vs.max_ratio {
+        let ratio = vs.ratio();
+        let ok = ratio.is_some_and(|r| r <= limit);
+        checks.push(Check {
+            name: "max_blood_ratio",
+            status: if ok { Status::Pass } else { Status::Fail },
+            actual: ratio.map_or(Measure::None, Measure::Ratio),
+            budget: Measure::Ratio(limit),
+            message: match ratio {
+                Some(_) if ok => String::new(),
+                Some(r) => format!("Blood / Rust time {r:.3} exceeds budget {limit:.3}"),
+                None => String::from("a kernel failed, so there is no ratio"),
+            },
+        });
+    }
+}
+
 fn eval_artifact_check(
     label: &str,
     budget_name: &'static str,
@@ -516,6 +564,7 @@ struct ProofContext<'a> {
     wasm: &'a Option<ArtifactInfo>,
     bench: &'a Option<BenchStats>,
     oracle: &'a Option<OracleInfo>,
+    vs_blood: &'a Option<Comparison>,
     checks: &'a [Check],
     passed: bool,
 }
@@ -589,6 +638,10 @@ fn build_proof_json(ctx: &ProofContext<'_>) -> Json {
         ),
         ("bench", bench_json),
         ("oracle", oracle_json),
+        (
+            "vs_blood",
+            ctx.vs_blood.as_ref().map_or(Json::Null, Comparison::to_json),
+        ),
         ("checks", Json::Array(ctx.checks.iter().map(Check::to_json).collect())),
         ("passed", Json::Bool(ctx.passed)),
     ])
@@ -675,6 +728,10 @@ fn render_markdown(ctx: &ProofContext<'_>) -> String {
             );
         }
         md.push('\n');
+    }
+
+    if let Some(vs) = ctx.vs_blood {
+        md.push_str(&vs.markdown());
     }
 
     md.push_str("## Budget checks\n\n");
@@ -785,6 +842,15 @@ pub fn run(opts: &BenchOptions) -> i32 {
         return 2;
     }
 
+    if opts.vs_blood
+        && [&cfg.blood.rust_cmd, &cfg.blood.blood_cmd, &cfg.blood.parity_cmd]
+            .iter()
+            .any(|c| c.is_none())
+    {
+        eprintln!("error: --vs-blood needs [blood] rust_cmd, blood_cmd and parity_cmd");
+        return 2;
+    }
+
     let build = measure_build(&cfg);
     let binary = cfg
         .commands
@@ -799,7 +865,12 @@ pub fn run(opts: &BenchOptions) -> i32 {
     let bench = measure_bench(&cfg, runs);
     let oracle = measure_oracle(&cfg);
 
-    let checks = eval_budgets(&cfg, &build, &binary, &wasm, &bench, &oracle);
+    let vs_blood = opts.vs_blood.then(|| vsblood::measure(&cfg, &cfg.blood, runs));
+
+    let mut checks = eval_budgets(&cfg, &build, &binary, &wasm, &bench, &oracle);
+    if let Some(vs) = &vs_blood {
+        eval_vs_blood(vs, &mut checks);
+    }
     let passed = checks.iter().all(|c| c.status != Status::Fail);
 
     let ctx = ProofContext {
@@ -810,6 +881,7 @@ pub fn run(opts: &BenchOptions) -> i32 {
         wasm: &wasm,
         bench: &bench,
         oracle: &oracle,
+        vs_blood: &vs_blood,
         checks: &checks,
         passed,
     };
@@ -860,6 +932,13 @@ pub fn run(opts: &BenchOptions) -> i32 {
     match &oracle {
         Some(o) => println!("  oracle: {} ({:.3} s)", if o.passed { "pass" } else { "fail" }, o.secs),
         None => println!("  oracle: not configured"),
+    }
+    if let Some(vs) = &vs_blood {
+        println!();
+        for line in vs.markdown().trim_end().lines() {
+            println!("  {line}");
+        }
+        println!();
     }
     println!("  checks:");
     for check in &checks {
@@ -1026,6 +1105,7 @@ require_oracle_pass = true
             wasm: &None,
             bench: &None,
             oracle: &None,
+            vs_blood: &None,
             checks: &[],
             passed: true,
         };

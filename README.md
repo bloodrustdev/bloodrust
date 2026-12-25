@@ -7,8 +7,9 @@ subcommand that enforces budgets, a GitHub Action and an AI agent plugin.
 
 | Part | What it does |
 | --- | --- |
-| `crates/bloodrust` | `BumpArena`, zero-copy byte helpers, `verified_unsafe!`, differential oracle and state-machine runners |
+| `crates/bloodrust` | `BumpArena`, zero-copy byte helpers, `verified_unsafe!`, differential oracle and state-machine runners, `blood_ffi` bridge |
 | `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit` and `bench`, with JSON and Markdown proof output |
+| `examples/evm-log-hybrid` | ERC-20 `Transfer` decoder in Rust and Blood with a differential oracle |
 | `action/` | `bloodrust-gate` composite GitHub Action |
 | `plugin/` | `/bloodrust` skill, `verify.md` template and pre-PR hook |
 
@@ -51,7 +52,7 @@ In CI:
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: nuthatch-org/bloodrust/action@v0.1.0
+- uses: nuthatch-org/bloodrust/action@v0.1.1
   with:
     config: bloodrust.toml
     runs: "5"
@@ -59,6 +60,48 @@ In CI:
 
 The gate runs the commands in `bloodrust.toml`, so treat it like `cargo test`:
 do not run it on untrusted code with secrets (for example `pull_request_target`).
+
+## Rust + Blood hybrid kernels
+
+`bloodrust::blood_ffi` links kernels written in
+[Blood](https://blood-lang.org) into a Rust binary: one batched `extern "C"`
+call over borrowed buffers, and a `build.rs` helper that runs
+`blood build --emit staticlib`. The default build does not need Blood.
+The `blood-kernels` feature needs Blood v0.0.22 (tested on Linux x86-64 only).
+
+```sh
+cargo run --release -p evm-log-hybrid                            # Rust only
+cargo test --release -p evm-log-hybrid --features blood-kernels  # parity test
+cargo run --release -p evm-log-hybrid --features blood-kernels   # side by side
+cargo run --release -p cargo-bloodrust -- bench --vs-blood \
+  --config examples/evm-log-hybrid/bloodrust.toml                # proof card
+```
+
+To compare your own kernels, add to `bloodrust.toml` and run
+`cargo bloodrust bench --vs-blood`:
+
+```toml
+[blood]
+rust_cmd = "target/release/app --kernel rust"
+blood_cmd = "target/release/app --kernel blood"
+parity_cmd = "target/release/app --parity"   # exit 0 means no mismatches
+max_blood_ratio = 2.5                        # Blood time / Rust time
+```
+
+Measured on 2026-12-25, 100,000 synthetic logs, median of 101 samples, three
+runs (i9-13980HX shared machine under load, Linux 6.12, rustc 1.100.0, Blood
+v0.0.22):
+
+| Kernel | ns/log | Parity |
+| --- | --- | --- |
+| Rust | 5.50 to 5.70 | reference |
+| Blood | 10.00 to 10.18 | 0 mismatches |
+
+**In this example the Blood kernel is about 1.8x slower than the Rust one.**
+The two builds are not identical: Blood keeps overflow checks and targets
+Haswell or newer, while the Rust release build does neither. Building Rust for
+`x86-64-v3` did not change the picture (5.91 against 9.99). Treat the numbers
+as one example on one machine, not as a language comparison.
 
 ## Agent plugin
 

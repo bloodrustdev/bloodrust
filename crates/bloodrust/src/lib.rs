@@ -10,6 +10,8 @@
 //!   that reports the failing seed and input.
 //! - [`state_machine`]: native state-machine property runner with deterministic
 //!   seed replay.
+//! - [`blood_ffi`]: batched C-ABI bridge and `build.rs` helper for statically
+//!   linked Blood kernels.
 //!
 //! Every module compiles with `forbid(unsafe_op_in_unsafe_fn)` and is intended
 //! to be checked with Miri, fuzzed against a reference oracle, and gated by the
@@ -18,6 +20,7 @@
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 pub mod arena;
+pub mod blood_ffi;
 pub mod bytes;
 mod macros;
 pub mod oracle;

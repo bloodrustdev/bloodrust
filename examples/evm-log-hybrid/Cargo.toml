@@ -1,0 +1,20 @@
+[package]
+name = "evm-log-hybrid"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Rust and Blood ERC-20 Transfer decoders with a differential oracle."
+publish = false
+
+[features]
+default = []
+# Compile kernels/evm_log.blood with `blood` and link it statically.
+blood-kernels = []
+
+[dependencies]
+bloodrust = { path = "../../crates/bloodrust" }
+
+[build-dependencies]
+bloodrust = { path = "../../crates/bloodrust" }

@@ -50,11 +50,22 @@ pub const DEFAULT_CONFIG_NAME: &str = "bloodrust.toml";
 pub const DEFAULT_PROOF_JSON: &str = "bloodrust-proof.json";
 pub const DEFAULT_PROOF_MARKDOWN: &str = "bloodrust-proof.md";
 
+/// The `[blood]` section, used by `bench --vs-blood`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BloodCommands {
+    pub rust_cmd: Option<String>,
+    pub blood_cmd: Option<String>,
+    pub parity_cmd: Option<String>,
+    /// Largest allowed Blood time divided by Rust time.
+    pub max_blood_ratio: Option<f64>,
+}
+
 /// Loaded configuration plus the project root it was loaded from.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub budgets: Budgets,
     pub commands: Commands,
+    pub blood: BloodCommands,
     pub path: PathBuf,
     pub root: PathBuf,
 }
@@ -139,9 +150,25 @@ pub fn parse(text: &str, path: &Path, root: PathBuf) -> Result<Config, ConfigErr
         }
     }
 
+    let blood_table = table.get("blood").and_then(Value::as_table);
+    let mut blood = BloodCommands {
+        rust_cmd: get_section_string(blood_table, "rust_cmd", path)?,
+        blood_cmd: get_section_string(blood_table, "blood_cmd", path)?,
+        parity_cmd: get_section_string(blood_table, "parity_cmd", path)?,
+        max_blood_ratio: None,
+    };
+    if let Some(value) = blood_table.and_then(|t| t.get("max_blood_ratio")) {
+        let ratio = value.as_f64().filter(|r| r.is_finite() && *r > 0.0);
+        blood.max_blood_ratio = Some(ratio.ok_or_else(|| ConfigError {
+            path: path.to_path_buf(),
+            message: String::from("blood.max_blood_ratio must be a positive number"),
+        })?);
+    }
+
     Ok(Config {
         budgets,
         commands,
+        blood,
         path: path.to_path_buf(),
         root,
     })
@@ -304,6 +331,22 @@ build = "make build"
         assert!(err.message.contains("non-negative"), "{}", err.message);
         let err = parse("max_compile_secs = false\n", Path::new("c.toml"), PathBuf::from(".")).unwrap_err();
         assert!(err.message.contains("finite number"), "{}", err.message);
+    }
+
+    #[test]
+    fn parses_blood_section() {
+        let cfg = parse_ok("[blood]\nrust_cmd = \"r\"\nblood_cmd = \"b\"\nparity_cmd = \"p\"\nmax_blood_ratio = 2\n");
+        assert_eq!(cfg.blood.rust_cmd.as_deref(), Some("r"));
+        assert_eq!(cfg.blood.blood_cmd.as_deref(), Some("b"));
+        assert_eq!(cfg.blood.parity_cmd.as_deref(), Some("p"));
+        assert_eq!(cfg.blood.max_blood_ratio, Some(2.0));
+        let err = parse(
+            "[blood]\nmax_blood_ratio = 0\n",
+            Path::new("c.toml"),
+            PathBuf::from("."),
+        )
+        .unwrap_err();
+        assert!(err.message.contains("positive"), "{}", err.message);
     }
 
     #[test]
