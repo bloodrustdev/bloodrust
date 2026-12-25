@@ -106,7 +106,11 @@ impl Comparison {
         }
         let rust = median(self.samples(&self.rust))?;
         let blood = median(self.samples(&self.blood))?;
-        (rust > 0.0).then(|| blood / rust)
+        if rust > 0.0 {
+            Some(blood / rust)
+        } else {
+            None
+        }
     }
 
     fn parity_label(&self) -> String {
