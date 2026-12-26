@@ -1,9 +1,8 @@
 //! `cargo bloodrust cache`: multi-agent shared compilation cache setup and status.
 
 use crate::build_cache::{
-    merge_cache_snippet, plan_cache, render_agent_cargo_wrapper,
-    render_cargo_config_cache_snippet, sccache_hit_rate, CacheBackend, PlanInputs, CACHE_MARKER_BEGIN,
-    WRAPPER_REL,
+    merge_cache_snippet, plan_cache, render_agent_cargo_wrapper, render_cargo_config_cache_snippet, sccache_hit_rate,
+    CacheBackend, PlanInputs, CACHE_MARKER_BEGIN, WRAPPER_REL,
 };
 use crate::json::Json;
 use std::fs;
@@ -88,14 +87,8 @@ fn report_json(plan: &crate::build_cache::CachePlan) -> Json {
             ("cache_misses", Json::opt_u64(plan.sccache_stats.cache_misses)),
         ]),
     ));
-    env_object.push((
-        "disk_free_bytes",
-        Json::opt_u64(plan.disk_space.free_bytes),
-    ));
-    env_object.push((
-        "shm_free_bytes",
-        Json::opt_u64(plan.shm_space.free_bytes),
-    ));
+    env_object.push(("disk_free_bytes", Json::opt_u64(plan.disk_space.free_bytes)));
+    env_object.push(("shm_free_bytes", Json::opt_u64(plan.shm_space.free_bytes)));
     env_object.push((
         "resolved_target_dir",
         Json::Str(plan.resolved_target_path.display().to_string()),
@@ -120,16 +113,19 @@ fn print_human(plan: &crate::build_cache::CachePlan, opts: &CacheCommandOptions)
         "  disk free (shared root): {}",
         format_bytes(plan.disk_space.free_bytes)
     );
-    println!(
-        "  RAM free (/dev/shm): {}",
-        format_bytes(plan.shm_space.free_bytes)
-    );
+    println!("  RAM free (/dev/shm): {}", format_bytes(plan.shm_space.free_bytes));
     if opts.ci_ram && plan.backend != CacheBackend::TmpfsTarget {
-        println!("  note: --ci-ram requested but tmpfs headroom below {} MiB; using disk shared target", opts.min_ram_mib);
+        println!(
+            "  note: --ci-ram requested but tmpfs headroom below {} MiB; using disk shared target",
+            opts.min_ram_mib
+        );
     }
     if opts.shared_cache || opts.ci_ram {
         println!("  lock: {}", plan.lock_path.display());
-        println!("  agent cargo: {}", plan.exports.bloodrust_cargo.as_deref().unwrap_or(WRAPPER_REL));
+        println!(
+            "  agent cargo: {}",
+            plan.exports.bloodrust_cargo.as_deref().unwrap_or(WRAPPER_REL)
+        );
         println!("  hint: eval \"$(cargo bloodrust cache --shared-cache --ci-ram --print-env)\"");
     }
 }
@@ -141,11 +137,7 @@ fn format_bytes(bytes: Option<u64>) -> String {
     }
 }
 
-fn apply_plan(
-    root: &std::path::Path,
-    plan: &crate::build_cache::CachePlan,
-    dry_run: bool,
-) -> io::Result<()> {
+fn apply_plan(root: &std::path::Path, plan: &crate::build_cache::CachePlan, dry_run: bool) -> io::Result<()> {
     if !plan.shared_cache && !plan.ci_ram {
         return Ok(());
     }
@@ -158,10 +150,7 @@ fn apply_plan(
     } else {
         target_display.clone()
     };
-    let snippet = render_cargo_config_cache_snippet(
-        &config_rel,
-        plan.exports.rustc_wrapper.as_deref(),
-    );
+    let snippet = render_cargo_config_cache_snippet(&config_rel, plan.exports.rustc_wrapper.as_deref());
     let cargo_config_path = root.join(".cargo/config.toml");
     let existing = fs::read_to_string(&cargo_config_path).unwrap_or_default();
     let merged = merge_cache_snippet(&existing, &snippet);

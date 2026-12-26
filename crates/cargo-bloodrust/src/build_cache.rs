@@ -65,10 +65,7 @@ pub fn read_cargo_config_build(root: &Path) -> (Option<String>, Option<String>) 
     let Some(Value::Table(build)) = table.get("build") else {
         return (None, None);
     };
-    let target_dir = build
-        .get("target-dir")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let target_dir = build.get("target-dir").and_then(Value::as_str).map(str::to_owned);
     let mut wrapper = None;
     for key in ["rustc-wrapper", "rustc_wrapper"] {
         if let Some(Value::String(v)) = build.get(key) {
@@ -86,21 +83,13 @@ pub fn resolve_effective_target_dir(root: &Path) -> (String, PathBuf, bool) {
     if let Some(env) = env::var_os("CARGO_TARGET_DIR") {
         let raw = env.to_string_lossy().into_owned();
         let path = PathBuf::from(&raw);
-        let resolved = if path.is_absolute() {
-            path
-        } else {
-            root.join(path)
-        };
+        let resolved = if path.is_absolute() { path } else { root.join(path) };
         return (raw, resolved, true);
     }
     let (config_raw, _) = read_cargo_config_build(root);
     if let Some(raw) = config_raw {
         let path = PathBuf::from(&raw);
-        let resolved = if path.is_absolute() {
-            path
-        } else {
-            root.join(&raw)
-        };
+        let resolved = if path.is_absolute() { path } else { root.join(&raw) };
         return (raw, resolved, true);
     }
     let local = root.join("target");
@@ -108,9 +97,7 @@ pub fn resolve_effective_target_dir(root: &Path) -> (String, PathBuf, bool) {
 }
 
 pub fn path_has_executable(name: &str) -> bool {
-    env::var_os("PATH").is_some_and(|paths| {
-        env::split_paths(&paths).any(|dir| dir.join(name).is_file())
-    })
+    env::var_os("PATH").is_some_and(|paths| env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
 }
 
 pub fn effective_rustc_wrapper(root: &Path) -> Option<String> {
@@ -158,11 +145,7 @@ pub fn default_shared_target_dir(root: &Path) -> PathBuf {
 }
 
 /// Chooses tmpfs target when free space is sufficient.
-pub fn pick_ci_ram_target(
-    shm_space: &FsSpace,
-    min_free_mib: u64,
-    workspace_suffix: &str,
-) -> Option<PathBuf> {
+pub fn pick_ci_ram_target(shm_space: &FsSpace, min_free_mib: u64, workspace_suffix: &str) -> Option<PathBuf> {
     let free = shm_space.free_bytes?;
     let need = min_free_mib.saturating_mul(1024 * 1024);
     if free < need {
@@ -201,22 +184,10 @@ pub struct CacheEnvExports {
 impl CacheEnvExports {
     pub fn to_json_fields(&self) -> Vec<(&str, Json)> {
         vec![
-            (
-                "RUSTC_WRAPPER",
-                Json::opt_str(self.rustc_wrapper.clone()),
-            ),
-            (
-                "CARGO_TARGET_DIR",
-                Json::opt_str(self.cargo_target_dir.clone()),
-            ),
-            (
-                "BLOODRUST_CACHE_LOCK",
-                Json::opt_str(self.cache_lock.clone()),
-            ),
-            (
-                "BLOODRUST_CARGO",
-                Json::opt_str(self.bloodrust_cargo.clone()),
-            ),
+            ("RUSTC_WRAPPER", Json::opt_str(self.rustc_wrapper.clone())),
+            ("CARGO_TARGET_DIR", Json::opt_str(self.cargo_target_dir.clone())),
+            ("BLOODRUST_CACHE_LOCK", Json::opt_str(self.cache_lock.clone())),
+            ("BLOODRUST_CARGO", Json::opt_str(self.bloodrust_cargo.clone())),
         ]
     }
 
@@ -248,7 +219,10 @@ impl CacheEnvExports {
 }
 
 fn shell_quote_append(out: &mut String, value: &str) {
-    if value.chars().all(|c| c.is_ascii_alphanumeric() || c == '/' || c == '_' || c == '-' || c == '.') {
+    if value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '/' || c == '_' || c == '-' || c == '.')
+    {
         out.push_str(value);
     } else {
         out.push('\'');
@@ -463,9 +437,8 @@ pub fn render_agent_cargo_wrapper(lock_path: &Path) -> String {
 }
 
 pub fn render_cargo_config_cache_snippet(target_dir: &str, rustc_wrapper: Option<&str>) -> String {
-    let mut out = String::from(
-        "# >>> bloodrust cache: shared multi-agent compile defaults >>>\n[build]\ntarget-dir = \"",
-    );
+    let mut out =
+        String::from("# >>> bloodrust cache: shared multi-agent compile defaults >>>\n[build]\ntarget-dir = \"");
     out.push_str(target_dir);
     out.push_str("\"\n");
     if let Some(wrapper) = rustc_wrapper {
@@ -513,10 +486,7 @@ pub fn merge_cache_snippet(existing: &str, snippet: &str) -> String {
 pub fn ci_fast_release_linker_rustflags() -> Option<Vec<String>> {
     let linkers = detect_linkers();
     let name = pick_linker(&linkers)?;
-    Some(vec![
-        String::from("-C"),
-        format!("link-arg=-fuse-ld={name}"),
-    ])
+    Some(vec![String::from("-C"), format!("link-arg=-fuse-ld={name}")])
 }
 
 pub fn render_ci_fast_release_profile_block() -> String {
@@ -532,9 +502,7 @@ debug = 0
 }
 
 pub fn render_ci_fast_release_cargo_config(host_triple: &str, target_dir: &str) -> String {
-    let mut out = String::from(
-        "# >>> bloodrust ci-preset: ci-fast-release >>>\n[build]\ntarget-dir = \"",
-    );
+    let mut out = String::from("# >>> bloodrust ci-preset: ci-fast-release >>>\n[build]\ntarget-dir = \"");
     out.push_str(target_dir);
     out.push_str("\"\n");
     if sccache_installed() {
@@ -594,7 +562,8 @@ mod tests {
 
     #[test]
     fn parse_sccache_stats_extracts_counters() {
-        let text = "Compile requests             10\nCache hits                    8\nCache misses                  2\n";
+        let text =
+            "Compile requests             10\nCache hits                    8\nCache misses                  2\n";
         let stats = parse_sccache_stats(text);
         assert_eq!(stats.compile_requests, Some(10));
         assert_eq!(stats.cache_hits, Some(8));

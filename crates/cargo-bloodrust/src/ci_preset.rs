@@ -2,10 +2,10 @@
 
 use crate::build_cache::{
     default_shared_target_dir, merge_ci_preset_config, plan_cache, profile_block_present,
-    render_ci_fast_release_cargo_config, render_ci_fast_release_profile_block,
-    render_github_actions_snippet, PlanInputs, CI_PRESET_MARKER_BEGIN,
+    render_ci_fast_release_cargo_config, render_ci_fast_release_profile_block, render_github_actions_snippet,
+    PlanInputs, CI_PRESET_MARKER_BEGIN,
 };
-use crate::exec::{run_shell_env, round3};
+use crate::exec::{round3, run_shell_env};
 use crate::init::host_target_triple;
 use crate::json::Json;
 use std::fs;
@@ -108,10 +108,7 @@ fn preset_json(root: &std::path::Path, host: &str, target_dir: &str) -> Json {
         ("profile", Json::Str(PROFILE_NAME.to_owned())),
         ("host_triple", Json::Str(host.to_owned())),
         ("target_dir", Json::Str(target_dir.to_owned())),
-        (
-            "profile_present",
-            Json::Bool(profile_block_present(&cargo_toml)),
-        ),
+        ("profile_present", Json::Bool(profile_block_present(&cargo_toml))),
         (
             "build_command",
             Json::Str(format!("cargo build --profile {PROFILE_NAME}")),
@@ -186,11 +183,7 @@ pub fn run_benchmark(root: &std::path::Path, opts: &CiPresetOptions) -> i32 {
         ci_ram: opts.ci_ram,
         min_ram_mib: 2048,
     });
-    let pkg = opts
-        .package
-        .as_deref()
-        .map(|p| format!(" -p {p}"))
-        .unwrap_or_default();
+    let pkg = opts.package.as_deref().map(|p| format!(" -p {p}")).unwrap_or_default();
 
     let receipt = match measure_benchmark(root, &pkg, opts.ci_ram) {
         Ok(r) => r,
@@ -213,7 +206,10 @@ pub fn run_benchmark(root: &std::path::Path, opts: &CiPresetOptions) -> i32 {
         );
     } else {
         println!("bloodrust ci-preset benchmark (workspace{pkg})");
-        println!("  cargo build --release:              {:.3}s", receipt.vanilla_release_secs);
+        println!(
+            "  cargo build --release:              {:.3}s",
+            receipt.vanilla_release_secs
+        );
         println!(
             "  cargo build --profile {PROFILE_NAME} (cold): {:.3}s",
             receipt.ci_preset_cold_secs
@@ -234,11 +230,7 @@ fn measure_benchmark(root: &std::path::Path, pkg_flag: &str, ci_ram: bool) -> io
 
     let vanilla_env = vec![("CARGO_TARGET_DIR", vanilla_dir.display().to_string())];
     run_shell_env("cargo clean -q", root, &[])?;
-    let vanilla = time_cargo_once(
-        root,
-        &format!("cargo build --release{pkg_flag} -q"),
-        &vanilla_env,
-    )?;
+    let vanilla = time_cargo_once(root, &format!("cargo build --release{pkg_flag} -q"), &vanilla_env)?;
 
     let clean_env: Vec<(&str, &str)> = envs.iter().map(|(k, v)| (*k, v.as_str())).collect();
     run_shell_env("cargo clean -q", root, &clean_env)?;
