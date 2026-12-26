@@ -279,10 +279,11 @@ mod imp {
     #[inline]
     fn syscall6(num: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize, a6: usize) -> isize {
         let mut rax = num;
-        // SAFETY: `.syscall` with the x86_64 ABI takes the number in rax and
-        // arguments in rdi, rsi, rdx, r10, r8, r9; rcx and r11 are clobbered
+        // The `syscall` instruction with the x86_64 ABI takes the number in rax
+        // and arguments in rdi, rsi, rdx, r10, r8, r9; rcx and r11 are clobbered
         // by the instruction. No stack is used and the caller supplies valid
         // pointers for the syscall.
+        // SAFETY: register-only syscall; pointer arguments are valid per the caller.
         unsafe {
             core::arch::asm!(
                 "syscall",

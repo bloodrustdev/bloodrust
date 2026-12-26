@@ -403,11 +403,12 @@ impl CompiledPredicate {
             return Ok(0);
         }
         let pointers: Vec<*const u8> = batch.columns.iter().map(ColumnData::data_ptr).collect();
-        // SAFETY: the schema validation above checked every column referenced
+        // The schema validation above checked every column referenced
         // by the predicate exists, has the expected kind and at least
         // `batch.rows` elements, and `out` has at least `batch.rows` bytes.
         // The emitted code only reads those column elements and writes within
         // `out[..rows]`.
+        // SAFETY: validated columns and `out` cover `batch.rows` elements and bytes.
         let written = unsafe { code.run(pointers.as_ptr(), batch.rows, out.as_mut_ptr()) };
         Ok(written)
     }
@@ -736,6 +737,8 @@ mod native {
     pub struct JitCode;
 
     impl JitCode {
+        // SAFETY: the stub never dereferences its pointer arguments and always
+        // returns 0, so it is sound for any inputs.
         pub unsafe fn run(&self, _columns: *const *const u8, _rows: usize, _out: *mut u8) -> usize {
             0
         }

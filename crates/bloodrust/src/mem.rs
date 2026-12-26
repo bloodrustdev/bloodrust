@@ -326,10 +326,11 @@ mod sys {
         #[cfg(target_arch = "aarch64")]
         const SYS_MADVISE: usize = 233;
         let result: isize;
-        // SAFETY: the kernel reads no user memory for madvise; `ptr` and `len`
+        // The kernel reads no user memory for madvise; `ptr` and `len`
         // describe an anonymous mapping owned by the caller, and the syscall
         // clobbers only rcx and r11 (x86_64) or has no register clobbers
         // beyond the return value (aarch64).
+        // SAFETY: `ptr..ptr+len` is a live anonymous mapping owned by the caller.
         unsafe {
             #[cfg(target_arch = "x86_64")]
             core::arch::asm!(
