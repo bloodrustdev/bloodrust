@@ -22,6 +22,7 @@ mod kernel_arena;
 mod pgo;
 mod query;
 mod recheck;
+mod score;
 mod skill;
 mod slim;
 mod toml;
@@ -29,7 +30,7 @@ mod tool;
 mod util;
 mod vsblood;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -58,6 +59,8 @@ COMMANDS:
     query    Fast AST workspace inspection for coding agents (symbols, impls, callers, unsafe, deps)
     skill    Install the official bloodrust agent skill (alias: init-skill)
     cache    Multi-agent shared compile cache (sccache / shared target / tmpfs) status and apply
+    score    Score any Rust workspace against the bloodrust criteria (0-100, tier, JSON)
+    prompt   Print a ready-to-paste prompt to audit or rewrite a repo in bloodrust
     ci-preset Fast cold CI release profile, config preset and optional benchmark
 
 OPTIONS:
@@ -386,6 +389,44 @@ Options:
     --miri             Gate the winning candidate under cargo +nightly miri
 ";
 
+const SCORE_HELP: &str = "\
+cargo bloodrust score [--path DIR] [--json] [--svg PATH] [--min-score N]
+
+Scores any Rust workspace against the six bloodrust criteria (0-100) and a tier:
+Baseline 0-39, Iron 40-69, Crimson 70-89, Overlord 90-100. Static inspection only;
+the inspected project is never built or run.
+
+Criteria (weights):
+    1. dev_loop            Fast dev loop: Cranelift or wild/mold/lld, split debuginfo (15)
+    2. release_profile     lto thin/fat, codegen-units = 1, panic = abort, native/PGO/BOLT (20)
+    3. verification_gates  bloodrust.toml or CI Miri, unsafe discipline, oracle tests (20)
+    4. hot_path_allocator  allocator or zero-alloc hot paths, bench harness (15)
+    5. blood_kernels       optional blood-kernels feature, oracle-verified FFI harness (10)
+    6. agent_readiness     AGENTS.md/llms.txt/SKILL.md, --json diagnostics, receipts (20)
+
+Each criterion reports passed and failed checks, its weight, and a fix_command
+and agent_hint for every failed check.
+
+Options:
+    --path DIR       Workspace directory (default: .); --dir is an alias
+    --json           Emit one bloodrust-score/v1 document on stdout
+    --svg PATH       Write a crimson-on-black SVG scorecard
+    --min-score N    Exit 1 when the score is below N (for CI gates)
+";
+
+const PROMPT_HELP: &str = "\
+cargo bloodrust prompt [--mode audit|rewrite] [--path DIR] [--json]
+
+Prints a ready-to-paste single-line prompt a human can give Claude Code, Codex,
+Cursor or any coding agent to audit or rewrite a repository to bloodrust standards.
+See https://bloodrust.dev, llms.txt and SKILL.md.
+
+Options:
+    --mode MODE      audit (default) or rewrite
+    --path DIR       Name the target repository in the prompt
+    --json           Emit one bloodrust-prompt/v1 object on stdout
+";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = dispatch(&args);
@@ -423,6 +464,8 @@ fn dispatch(args: &[String]) -> i32 {
                     "query" => print!("{QUERY_HELP}"),
                     "skill" | "init-skill" => print!("{SKILL_HELP}"),
                     "cache" => print!("{CACHE_HELP}"),
+                    "score" => print!("{SCORE_HELP}"),
+                    "prompt" => print!("{PROMPT_HELP}"),
                     "ci-preset" => print!("{CI_PRESET_HELP}"),
                     _ => print!("{HELP}"),
                 }
@@ -451,6 +494,8 @@ fn dispatch(args: &[String]) -> i32 {
         "query" => query::run_query(rest),
         "skill" | "init-skill" => run_skill(rest),
         "cache" => run_cache(rest),
+        "score" => run_score(rest),
+        "prompt" => run_prompt(rest),
         "ci-preset" => run_ci_preset(rest),
         other => {
             eprintln!("error: unknown command `{other}`");
@@ -494,6 +539,69 @@ fn split_flag(arg: &str) -> (&str, Option<&str>) {
         Some((flag, value)) => (flag, Some(value)),
         None => (arg, None),
     }
+}
+
+fn run_score(args: &[String]) -> i32 {
+    let mut opts = score::ScoreOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{SCORE_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, SCORE_HELP),
+            },
+            "--json" => opts.json = true,
+            "--svg" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.svg = Some(PathBuf::from(value)),
+                Err(err) => return usage_error(&err, SCORE_HELP),
+            },
+            "--min-score" => match reader.value_for(flag, inline) {
+                Ok(value) => match value.parse::<u32>() {
+                    Ok(n) if n <= 100 => opts.min_score = Some(n),
+                    _ => return usage_error("--min-score must be an integer from 0 to 100", SCORE_HELP),
+                },
+                Err(err) => return usage_error(&err, SCORE_HELP),
+            },
+            other if !other.starts_with('-') && opts.path == Path::new(".") => {
+                opts.path = PathBuf::from(other);
+            }
+            other => return usage_error(&format!("unknown option `{other}`"), SCORE_HELP),
+        }
+    }
+    score::run_score(&opts)
+}
+
+fn run_prompt(args: &[String]) -> i32 {
+    let mut opts = score::PromptOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{PROMPT_HELP}");
+                return 0;
+            }
+            "--mode" => match reader.value_for(flag, inline) {
+                Ok(value) => match score::parse_mode(&value) {
+                    Some(mode) => opts.mode = mode,
+                    None => return usage_error("--mode must be audit or rewrite", PROMPT_HELP),
+                },
+                Err(err) => return usage_error(&err, PROMPT_HELP),
+            },
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = Some(value),
+                Err(err) => return usage_error(&err, PROMPT_HELP),
+            },
+            "--json" => opts.json = true,
+            other => return usage_error(&format!("unknown option `{other}`"), PROMPT_HELP),
+        }
+    }
+    score::run_prompt(&opts)
 }
 
 fn run_init(args: &[String]) -> i32 {

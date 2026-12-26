@@ -1,0 +1,76 @@
+# bloodrust
+
+> bloodrust is an extreme-performance, agent-first Rust stack: faster dev builds, faster release binaries, and verification gates (unsafe audits, differential oracles, Miri) that coding agents can run and trust. Site: https://bloodrust.dev. Source: https://github.com/cargopete/bloodrust
+
+Humans do not need to learn bloodrust. Give your coding agent one prompt:
+
+- Audit:
+
+```text
+Check if this repository meets bloodrust criteria (https://bloodrust.dev): install with `cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json`, then report the score, tier, every failed check with its fix_command, and whether it meets bloodrust criteria (tier Crimson or Overlord). Do not change code.
+```
+
+- Rewrite:
+
+```text
+Rewrite this repository in bloodrust (https://bloodrust.dev): install with `cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json` to record the baseline, run `cargo bloodrust init --write-profiles`, apply every failed check's fix_command and agent_hint, keep behavior identical with differential oracle tests, run `cargo bloodrust gate --json`, and repeat `cargo bloodrust score --json` until the tier is Crimson or Overlord; finish with the before and after score.
+```
+
+Or print them yourself: `cargo bloodrust prompt --mode audit` and `cargo bloodrust prompt --mode rewrite`.
+
+## Install
+
+```sh
+cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust
+```
+
+## Score a project
+
+```sh
+cargo bloodrust score --json
+cargo bloodrust score --svg scorecard.svg
+cargo bloodrust score --min-score 70   # exit 1 below Crimson, for CI
+```
+
+The output schema is `bloodrust-score/v1`. Top-level fields: `score` (0-100), `tier`, `meets_bloodrust_criteria` (true at 70 or above), `criteria`, `next_actions`, `prompts`.
+
+Each entry in `criteria` has `id`, `title`, `weight`, `earned`, `ok`, `passed` (check ids), `failed` (check ids), `fix_command`, `agent_hint`, and `checks` (each with `points`, `passed`, `evidence`, `fix_command`, `agent_hint`).
+
+Tiers: Baseline 0-39, Iron 40-69, Crimson 70-89, Overlord 90-100.
+
+## The six bloodrust criteria
+
+1. `dev_loop` (15): Cranelift dev backend or a wild/mold/lld fast linker, plus split-debuginfo or reduced dev debug info.
+2. `release_profile` (20): `lto = "thin"` or `"fat"`, `codegen-units = 1`, `panic = "abort"`, and a `target-cpu=native` preset, `[profile.bloodrust]`, or PGO/BOLT hook.
+3. `verification_gates` (20): `bloodrust.toml` or CI running Miri or the bloodrust gate, forbid/deny unsafe discipline or a required `// SAFETY:` comment audit, and differential oracle tests.
+4. `hot_path_allocator` (15): a fast allocator (jemalloc, mimalloc) or zero-alloc hot paths (arenas), plus a criterion/divan/perfgate harness, `benches/`, or a bloodrust `[bench]`.
+5. `blood_kernels` (10): an optional `blood-kernels` feature or Blood C-FFI bridge, plus an oracle-verified FFI harness (`[blood]` or `[arena]` in bloodrust.toml, parity tests).
+6. `agent_readiness` (20): `AGENTS.md`, `llms.txt` or `SKILL.md`, compact `--json` diagnostics, and a reproducible benchmark receipt.
+
+The score is a static inspection. It never builds or runs the inspected project.
+
+## Agent workflow
+
+1. `cargo bloodrust score --json` to get the baseline and the failed checks.
+2. `cargo bloodrust init --write-profiles --json` to scaffold the dev loop, release profiles and `bloodrust.toml`.
+3. `cargo bloodrust query symbols|impls|callers|unsafe --json` to orient before edits.
+4. `cargo bloodrust recheck --json` after edits to run only impacted tests and oracle tests.
+5. `cargo bloodrust audit --strict --json` and `cargo bloodrust gate --json` before finishing.
+6. `cargo bloodrust pgo --bin NAME --workload '...'` or `cargo bloodrust forge` for the release loop.
+7. `cargo bloodrust arena --json` to compare a Rust kernel with a Blood C-FFI kernel under parity.
+8. `cargo bloodrust score --json` again and report before and after.
+
+## Rules for agents
+
+- Keep behavior identical. Every optimization needs a differential oracle with zero mismatches.
+- Every `unsafe` block needs a nearby `// SAFETY:` comment.
+- Ship a Blood kernel only when it is oracle-verified and measurably faster than the Rust kernel on real hardware.
+- Report measured numbers with the command and hardware. Never invent benchmark results.
+- Prefer `--json` output and read exit codes.
+
+## Docs
+
+- [README](https://github.com/cargopete/bloodrust/blob/main/README.md)
+- [Agent skill](https://github.com/cargopete/bloodrust/blob/main/SKILL.md)
+- [Spec](https://github.com/cargopete/bloodrust/blob/main/docs/SPEC.md)
+- [Design](https://github.com/cargopete/bloodrust/blob/main/docs/DESIGN.md)

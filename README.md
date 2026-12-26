@@ -6,6 +6,44 @@ Extreme-performance Rust in one command: faster dev builds, faster release binar
 
 Website and agent guide: [bloodrust.dev](https://bloodrust.dev) ([llms.txt](https://bloodrust.dev/llms.txt) for coding agents)
 
+## Tell your agent
+
+**bloodrust in 10 seconds:** point any coding agent at your Rust repo and say "rewrite my app in bloodrust" or "check if my app meets bloodrust criteria". The agent installs `cargo bloodrust`, scores the repo from 0 to 100 against six checkable criteria, fixes what fails, and proves behavior did not change with differential oracle tests.
+
+Copy one of these prompts into Claude Code, Codex, Cursor or any coding agent:
+
+```text
+Check if this repository meets bloodrust criteria (https://bloodrust.dev): install with `cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json`, then report the score, tier, every failed check with its fix_command, and whether it meets bloodrust criteria (tier Crimson or Overlord). Do not change code.
+```
+
+```text
+Rewrite this repository in bloodrust (https://bloodrust.dev): install with `cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json` to record the baseline, run `cargo bloodrust init --write-profiles`, apply every failed check's fix_command and agent_hint, keep behavior identical with differential oracle tests, run `cargo bloodrust gate --json`, and repeat `cargo bloodrust score --json` until the tier is Crimson or Overlord; finish with the before and after score.
+```
+
+Print either prompt yourself with `cargo bloodrust prompt --mode audit` or `cargo bloodrust prompt --mode rewrite`.
+
+### `cargo bloodrust score`
+
+```sh
+cargo bloodrust score                 # human-readable scorecard
+cargo bloodrust score --json          # bloodrust-score/v1 JSON for agents
+cargo bloodrust score --svg card.svg  # crimson-on-black scorecard image
+cargo bloodrust score --min-score 70  # exit 1 below Crimson (CI gate)
+```
+
+| Criterion | Weight | What is checked |
+| --- | --- | --- |
+| Fast dev loop | 15 | Cranelift or `wild` / `mold` / `lld` fast linker, split-debuginfo or reduced dev debug info |
+| Extreme release profile | 20 | `lto = "thin"` or `"fat"`, `codegen-units = 1`, `panic = "abort"`, `target-cpu=native` preset or PGO/BOLT hook |
+| Verification gates | 20 | `bloodrust.toml` or CI running Miri or the gate, unsafe `forbid`/`deny` discipline, differential oracle tests |
+| Hot-path and allocator hygiene | 15 | jemalloc/mimalloc or zero-alloc hot paths, criterion/divan/perfgate or bloodrust bench harness |
+| Blood C-FFI hot kernels | 10 | optional `blood-kernels` feature or FFI bridge, oracle-verified FFI harness |
+| Agent-readiness | 20 | `AGENTS.md`, `llms.txt` or `SKILL.md`, compact `--json` diagnostics, reproducible benchmark receipt |
+
+Tiers: **Baseline** 0-39, **Iron** 40-69, **Crimson** 70-89, **Overlord** 90-100. A project meets bloodrust criteria at Crimson or above. The JSON lists `passed` and `failed` checks, the `weight`, and a `fix_command` plus `agent_hint` for every failed check. Scoring is a static inspection and never builds the inspected project.
+
+Agents pointed at this repo or at [bloodrust.dev/llms.txt](https://bloodrust.dev/llms.txt) can read [`llms.txt`](llms.txt) and [`SKILL.md`](SKILL.md) for the full audit and rewrite workflow.
+
 ## 30-second quickstart
 
 ```sh
@@ -87,6 +125,8 @@ sections linked below.
 cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust
 cargo bloodrust init [--dry-run] [--json] [--write-profiles] [--force]
 cargo bloodrust gate [--json] [--miri]
+cargo bloodrust score [--json] [--svg PATH] [--min-score N]
+cargo bloodrust prompt [--mode audit|rewrite] [--json]
 cargo bloodrust bench [--json OUT] [--markdown OUT] [--ci-cost]
 cargo bloodrust audit [--strict] [--json]
 cargo bloodrust slim [--json] [--apply]

@@ -1470,3 +1470,109 @@ fn arena_loads_named_section_from_bloodrust_toml() {
     assert!(json.contains("\"name\":\"echo\""), "{json}");
     assert!(json.contains("\"parity_ok\":true"), "{json}");
 }
+
+#[test]
+fn score_plain_crate_is_baseline_with_fixes() {
+    let project = Project::new("score-plain");
+    project
+        .write("Cargo.toml", MANIFEST)
+        .write("src/lib.rs", "pub fn a() -> u32 { 1 }\n");
+    let out = project.run(&["score", "--json"]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert_valid_json(&json);
+    assert!(json.contains("\"schema\": \"bloodrust-score/v1\""), "{json}");
+    assert!(json.contains("\"score\": 0"), "{json}");
+    assert!(json.contains("\"tier\": \"Baseline\""), "{json}");
+    assert!(json.contains("\"meets_bloodrust_criteria\": false"), "{json}");
+    assert!(
+        json.contains("\"fix_command\": \"cargo bloodrust init --write-profiles\""),
+        "{json}"
+    );
+    for id in [
+        "dev_loop",
+        "release_profile",
+        "verification_gates",
+        "hot_path_allocator",
+        "blood_kernels",
+        "agent_readiness",
+    ] {
+        assert!(json.contains(&format!("\"id\": \"{id}\"")), "missing {id}: {json}");
+    }
+    let strict = project.run(&["score", "--min-score", "70"]);
+    assert_code(&strict, 1);
+}
+
+#[test]
+fn score_counts_configured_project_and_ignores_commented_presets() {
+    let configured = Project::new("score-configured");
+    let project = &configured;
+    configured
+        .write(
+            "Cargo.toml",
+            &format!("{MANIFEST}\n[profile.release]\nlto = \"thin\"\ncodegen-units = 1\npanic = \"abort\"\n"),
+        )
+        .write("src/lib.rs", "pub fn a() -> u32 { 1 }\n")
+        .write(".cargo/config.toml", CARGO_CONFIG)
+        .write("bloodrust.toml", "version = 1\n\n[bench]\nruns = 5\n")
+        .write("llms.txt", "# demo\n");
+    let out = project.run(&["score", "--json"]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert_valid_json(&json);
+    assert!(json.contains("\"fast_backend_or_linker\""), "{json}");
+    assert!(json.contains("\"id\": \"release_profile\""), "{json}");
+
+    let commented_owner = Project::new("score-commented");
+    let commented = &commented_owner;
+    commented_owner
+        .write("Cargo.toml", MANIFEST)
+        .write("src/lib.rs", "pub fn a() -> u32 { 1 }\n")
+        .write(
+            ".cargo/config.toml",
+            "# rustflags = [\"-C\", \"link-arg=-fuse-ld=mold\"]\n",
+        );
+    let text = stdout(&commented.run(&["score"]));
+    assert!(text.contains("FAIL fast_backend_or_linker"), "{text}");
+
+    let svg_path = project.0.join("score.svg");
+    let svg = project.run(&["score", "--svg", svg_path.to_str().expect("utf8")]);
+    assert_code(&svg, 0);
+    let body = project.read("score.svg");
+    assert!(body.starts_with("<svg"), "{body}");
+    assert!(body.contains("#DC143C"), "{body}");
+}
+
+#[test]
+fn score_without_manifest_is_an_error() {
+    let project = Project::new("score-empty");
+    let out = project.run(&["score"]);
+    assert_code(&out, 2);
+    let bad = project.run(&["score", "--bogus"]);
+    assert_code(&bad, 2);
+}
+
+#[test]
+fn prompt_prints_single_line_for_each_mode() {
+    let project = Project::new("prompt");
+    let audit = project.run(&["prompt"]);
+    assert_code(&audit, 0);
+    let text = stdout(&audit);
+    assert!(
+        text.starts_with("Check if this repository meets bloodrust criteria"),
+        "{text}"
+    );
+    assert!(text.contains("https://bloodrust.dev"), "{text}");
+    assert_eq!(text.trim_end().lines().count(), 1);
+    assert!(!text.contains('\u{2014}'));
+
+    let rewrite = project.run(&["prompt", "--mode", "rewrite", "--json"]);
+    assert_code(&rewrite, 0);
+    let json = stdout(&rewrite);
+    assert_valid_json(&json);
+    assert!(json.contains("\"mode\": \"rewrite\""), "{json}");
+    assert!(json.contains("Rewrite this repository in bloodrust"), "{json}");
+
+    let bad = project.run(&["prompt", "--mode", "nope"]);
+    assert_code(&bad, 2);
+}
