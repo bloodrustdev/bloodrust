@@ -154,22 +154,22 @@ Produced by `cargo bloodrust slim --path . --measure`:
 
 | Row | Value |
 | --- | --- |
-| `target/` MB | 84.952 |
-| cold release s | 8.065 |
-| dev 1-line rebuild s | 0.899 |
-| release 1-line rebuild s | 2.250 |
-| stripped native binary size | 986696 bytes (963.57 KiB) |
-| Cranelift dev 1-line rebuild s | 0.884 |
+| `target/` MB | 84.983 |
+| cold release s | 3.849 |
+| dev 1-line rebuild s | 9.849 |
+| release 1-line rebuild s | 3.444 |
+| stripped native binary size | 989432 bytes (966.24 KiB) |
+| Cranelift dev 1-line rebuild s | 1.896 |
 
 Produced by `cargo bloodrust bench --ci-cost` on the same host and date (that
 command does not measure stripped binary size or the Cranelift rebuild):
 
 | Row | Value |
 | --- | --- |
-| `target/` MB | 84.95 |
-| cold release s | 4.460 |
-| dev 1-line rebuild s | 0.355 |
-| release 1-line rebuild s | 0.914 |
+| `target/` MB | 84.98 |
+| cold release s | 3.444 |
+| dev 1-line rebuild s | 4.017 |
+| release 1-line rebuild s | 2.463 |
 
 Each command cleans and rebuilds `target/` on its own, so the rows differ
 slightly. The host was shared with other builds during this run, so the
