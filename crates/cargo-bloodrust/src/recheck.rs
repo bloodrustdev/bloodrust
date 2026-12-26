@@ -649,6 +649,7 @@ pub fn commands_for_run(run: &TestRun, runner: &str) -> Vec<Vec<String>> {
         if !run.filters.is_empty() {
             args.push(String::from("-E"));
             args.push(nextest_filter_expr(&run.filters));
+            args.push(String::from("--no-tests=pass"));
         }
         out.push(args);
     } else {
