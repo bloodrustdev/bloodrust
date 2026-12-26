@@ -293,9 +293,7 @@ pub fn plan_cache(inputs: &PlanInputs<'_>) -> CachePlan {
     };
 
     let wrapper_rel = inputs.root.join(WRAPPER_REL);
-    let bloodrust_cargo = if use_shared_target && wrapper_rel.is_file() {
-        Some(wrapper_rel.display().to_string())
-    } else if use_shared_target {
+    let bloodrust_cargo = if use_shared_target {
         Some(wrapper_rel.display().to_string())
     } else {
         None
