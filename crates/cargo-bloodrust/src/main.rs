@@ -3,6 +3,7 @@
 //! Works both as `cargo-bloodrust <command>` and `cargo bloodrust <command>`.
 
 mod audit;
+mod autotune;
 mod bench;
 mod ci_cost;
 mod config;
@@ -11,6 +12,7 @@ mod forge;
 mod hot_audit;
 mod init;
 mod json;
+mod recheck;
 mod slim;
 mod toml;
 mod tool;
@@ -36,6 +38,8 @@ COMMANDS:
     slim     Compile-time and target/ disk hill-climber (alias: compile-audit)
     hot-audit Disassemble hot kernels; report bounds-check panics, allocations and spills
     forge    PGO + Fat LTO + native CPU + BOLT pipeline with before/after receipts
+    recheck  Git-diff-scoped surgical test and oracle runner
+    autotune Measured hill-climber over kernel knobs gated on differential oracle parity
 
 OPTIONS:
     -h, --help       Show this help
@@ -173,6 +177,45 @@ Options:
     --keep-temp         Keep the per-stage target dirs under target/bloodrust-forge-*
 ";
 
+const RECHECK_HELP: &str = "\
+cargo bloodrust recheck [options]
+
+Maps changed Rust files (git diff, staged, unstaged and untracked .rs files)
+to the owning workspace crate and its reverse dependencies, selects matching
+test filters plus every touched differential oracle test, and runs the
+minimal set with cargo nextest (falling back to cargo test). Workspace-wide
+files (Cargo.toml, Cargo.lock, build.rs, .cargo/config) fall back to the full
+workspace test suite.
+
+Options:
+    --path DIR         Workspace directory (default: .)
+    --base REV         Compare the working tree against a revision instead of HEAD
+    --runner NAME      Test runner: auto (default), nextest or cargo
+    --json             Emit one compact bloodrust-recheck/v1 object on stdout
+    --dry-run          Print the planned selection without running tests
+    --split-template   Print a proc-macro/heavy-dependency workspace split template
+    --split-dir DIR    With --split-template, write the template files under DIR
+";
+
+const AUTOTUNE_HELP: &str = "\
+cargo bloodrust autotune [options]
+
+Hill-climbs the built-in demo kernel (crates/bloodrust/examples/autotune_kernel)
+over kernel knobs using median wall-clock ns/op timing and Linux perf hardware
+counters when permitted. Every candidate must pass the differential oracle
+before it can win; --miri also gates the winning candidate under
+cargo +nightly miri.
+
+Options:
+    --path DIR         Workspace directory (default: .)
+    --knobs SPEC       Knob spec: name=v1,v2;name2=v1,v2 (default:
+                       unroll=1,4;chunk=1,4;branchless=false,true;layout=aos,soa)
+    --runs N           Timing runs per candidate, median reported (default: 5)
+    --json             Emit one compact bloodrust-autotune/v1 object on stdout
+    --dry-run          Print the planned knob space, trials, perf availability and commands
+    --miri             Gate the winning candidate under cargo +nightly miri
+";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = dispatch(&args);
@@ -200,6 +243,8 @@ fn dispatch(args: &[String]) -> i32 {
                     "slim" | "compile-audit" => print!("{SLIM_HELP}"),
                     "hot-audit" => print!("{HOT_AUDIT_HELP}"),
                     "forge" => print!("{FORGE_HELP}"),
+                    "recheck" => print!("{RECHECK_HELP}"),
+                    "autotune" => print!("{AUTOTUNE_HELP}"),
                     _ => print!("{HELP}"),
                 }
             } else {
@@ -217,6 +262,8 @@ fn dispatch(args: &[String]) -> i32 {
         "slim" | "compile-audit" => run_slim(rest),
         "hot-audit" => run_hot_audit(rest),
         "forge" => run_forge(rest),
+        "recheck" => run_recheck(rest),
+        "autotune" => run_autotune(rest),
         other => {
             eprintln!("error: unknown command `{other}`");
             eprintln!("Run `cargo bloodrust --help` for usage.");
@@ -484,6 +531,86 @@ fn run_forge(args: &[String]) -> i32 {
     forge::run(&opts)
 }
 
+fn run_recheck(args: &[String]) -> i32 {
+    let mut opts = recheck::RecheckOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{RECHECK_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, RECHECK_HELP),
+            },
+            "--base" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.base = Some(value),
+                Err(err) => return usage_error(&err, RECHECK_HELP),
+            },
+            "--runner" => match reader.value_for(flag, inline) {
+                Ok(value) => match recheck::RunnerChoice::parse(&value) {
+                    Some(choice) => opts.runner = choice,
+                    None => {
+                        return usage_error(
+                            &format!("unknown runner `{value}` (expected auto, nextest or cargo)"),
+                            RECHECK_HELP,
+                        )
+                    }
+                },
+                Err(err) => return usage_error(&err, RECHECK_HELP),
+            },
+            "--json" => opts.json = true,
+            "--dry-run" => opts.dry_run = true,
+            "--split-template" => opts.split_template = true,
+            "--split-dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.split_dir = Some(PathBuf::from(value)),
+                Err(err) => return usage_error(&err, RECHECK_HELP),
+            },
+            other => return usage_error(&format!("unknown option `{other}`"), RECHECK_HELP),
+        }
+    }
+    if opts.split_dir.is_some() && !opts.split_template {
+        return usage_error("`--split-dir` requires `--split-template`", RECHECK_HELP);
+    }
+    recheck::run(&opts)
+}
+
+fn run_autotune(args: &[String]) -> i32 {
+    let mut opts = autotune::AutotuneOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{AUTOTUNE_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, AUTOTUNE_HELP),
+            },
+            "--knobs" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.knobs = Some(value),
+                Err(err) => return usage_error(&err, AUTOTUNE_HELP),
+            },
+            "--runs" => match reader.value_for(flag, inline) {
+                Ok(value) => match value.parse::<usize>() {
+                    Ok(runs) if runs >= 1 => opts.runs = runs,
+                    _ => return usage_error("`--runs` must be a positive integer", AUTOTUNE_HELP),
+                },
+                Err(err) => return usage_error(&err, AUTOTUNE_HELP),
+            },
+            "--json" => opts.json = true,
+            "--dry-run" => opts.dry_run = true,
+            "--miri" => opts.miri = true,
+            other => return usage_error(&format!("unknown option `{other}`"), AUTOTUNE_HELP),
+        }
+    }
+    autotune::run(&opts)
+}
+
 fn usage_error(message: &str, help: &str) -> i32 {
     eprintln!("error: {message}");
     eprintln!();
@@ -542,5 +669,25 @@ mod tests {
         assert_eq!(dispatch(&["forge".to_owned(), "--bogus".to_owned()]), 2);
         assert_eq!(dispatch(&["forge".to_owned(), "--runs".to_owned(), "0".to_owned()]), 2);
         assert_eq!(dispatch(&["compile-audit".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["recheck".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["autotune".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["recheck".to_owned(), "--bogus".to_owned()]), 2);
+        assert_eq!(
+            dispatch(&["recheck".to_owned(), "--runner".to_owned(), "nope".to_owned()]),
+            2
+        );
+        assert_eq!(
+            dispatch(&["recheck".to_owned(), "--split-dir".to_owned(), "x".to_owned()]),
+            2
+        );
+        assert_eq!(dispatch(&["autotune".to_owned(), "--bogus".to_owned()]), 2);
+        assert_eq!(
+            dispatch(&["autotune".to_owned(), "--runs".to_owned(), "0".to_owned()]),
+            2
+        );
+        assert_eq!(
+            dispatch(&["autotune".to_owned(), "--knobs".to_owned(), "bad".to_owned()]),
+            2
+        );
     }
 }

@@ -794,3 +794,358 @@ fn forge_dry_run_prints_plan_without_building() {
     let missing_target = project.run(&["forge", "--path", ".", "--dry-run"]);
     assert_code(&missing_target, 2);
 }
+
+fn git(dir: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("spawn git");
+    assert!(
+        out.status.success(),
+        "git {:?} failed: {}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn init_git_with_commit(dir: &Path) {
+    git(dir, &["init", "-q"]);
+    git(dir, &["add", "."]);
+    git(
+        dir,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+    );
+}
+
+/// Builds a PATH that keeps cargo/rustc/git/cc reachable but has no directory
+/// containing `cargo-nextest`, so the runner fallback can be exercised.
+fn path_without_nextest() -> std::ffi::OsString {
+    let original = std::env::var_os("PATH").unwrap_or_default();
+    let mut kept = Vec::new();
+    let mut proxies = Vec::new();
+    for dir in std::env::split_paths(&original) {
+        if dir.join("cargo-nextest").exists() {
+            if proxies.is_empty() {
+                for tool in ["cargo", "rustc", "rustdoc", "rustup"] {
+                    let candidate = dir.join(tool);
+                    if candidate.exists() {
+                        proxies.push(candidate);
+                    }
+                }
+            }
+            continue;
+        }
+        kept.push(dir);
+    }
+    let bin = std::env::temp_dir().join(format!("bloodrust-no-nextest-bin-{}", std::process::id()));
+    let _ = fs::create_dir_all(&bin);
+    for proxy in proxies {
+        let name = proxy.file_name().unwrap();
+        let link = bin.join(name);
+        if !link.exists() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&proxy, &link).expect("symlink cargo proxy");
+            #[cfg(not(unix))]
+            let _ = fs::copy(&proxy, &link);
+        }
+    }
+    let mut parts = vec![bin];
+    parts.extend(kept);
+    std::env::join_paths(parts).unwrap_or(original)
+}
+
+fn run_in_with_path(dir: &Path, args: &[&str], path: &std::ffi::OsStr) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_cargo-bloodrust"))
+        .args(args)
+        .current_dir(dir)
+        .env("PATH", path)
+        .output()
+        .expect("spawn cargo-bloodrust")
+}
+
+fn recheck_fixture(name: &str) -> Project {
+    let project = Project::new(name);
+    project
+        .write(
+            "Cargo.toml",
+            "[workspace]\nresolver = \"2\"\nmembers = [\"crates/alpha\", \"crates/beta\"]\n",
+        )
+        .write(
+            "crates/alpha/Cargo.toml",
+            "[package]\nname = \"alpha\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .write(
+            "crates/alpha/src/lib.rs",
+            "pub fn alpha() -> u32 { 1 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn alpha_works() { assert_eq!(super::alpha(), 1); }\n}\n",
+        )
+        .write(
+            "crates/alpha/tests/alpha_oracle.rs",
+            "#[test]\nfn oracle_parity() { assert_eq!(1 + 1, 2); }\n",
+        )
+        .write(
+            "crates/beta/Cargo.toml",
+            "[package]\nname = \"beta\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nalpha = { path = \"../alpha\" }\n",
+        )
+        .write(
+            "crates/beta/src/lib.rs",
+            "pub fn beta() -> u32 { alpha::alpha() + 1 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn beta_works() { assert_eq!(super::beta(), 2); }\n}\n",
+        );
+    init_git_with_commit(&project.0);
+    project.write(
+        "crates/alpha/src/lib.rs",
+        "pub fn alpha() -> u32 { 1 }\n\npub fn gamma() -> u32 { 3 }\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn alpha_works() { assert_eq!(super::alpha(), 1); }\n    #[test]\n    fn gamma_works() { assert_eq!(super::gamma(), 3); }\n}\n",
+    );
+    project
+}
+
+#[test]
+fn recheck_dry_run_maps_diff_to_crates_filters_and_oracle() {
+    let project = recheck_fixture("recheck-dry");
+    let out = project.run(&["recheck", "--path", ".", "--dry-run"]);
+    assert_code(&out, 0);
+    let text = stdout(&out);
+    for needle in [
+        "recheck plan",
+        "crates/alpha/src/lib.rs",
+        "impacted crates: 2",
+        "selected tests:",
+        "alpha_oracle",
+        "runner:",
+    ] {
+        assert!(text.contains(needle), "missing {needle} in {text}");
+    }
+    assert!(text.contains("gamma"), "{text}");
+    assert!(!project.0.join("target").exists(), "dry-run must not build");
+}
+
+#[test]
+fn recheck_json_reports_counts_verdict_and_runner_fallback() {
+    let project = recheck_fixture("recheck-json");
+    // Explicit cargo runner path: real compile and tests in the fixture.
+    let out = project.run(&["recheck", "--path", ".", "--runner", "cargo", "--json"]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert_valid_json(&json);
+    for field in [
+        "\"schema\":\"bloodrust-recheck/v1\"",
+        "\"changed_files\":[\"crates/alpha/src/lib.rs\"]",
+        "\"impacted_crates\":[\"alpha\",\"beta\"]",
+        "\"runner\":\"cargo\"",
+        "\"passed\":",
+        "\"failed\":0",
+        "\"verdict\":\"pass\"",
+        "\"targets\":[\"alpha_oracle\"]",
+        "\"elapsed_ms\":",
+    ] {
+        assert!(json.contains(field), "missing {field} in {json}");
+    }
+    assert!(json.contains("\"gamma\""), "{json}");
+
+    // Auto runner with cargo-nextest hidden from PATH falls back to cargo.
+    let no_nextest = path_without_nextest();
+    let fallback = run_in_with_path(&project.0, &["recheck", "--path", ".", "--json"], &no_nextest);
+    assert_code(&fallback, 0);
+    let json = stdout(&fallback);
+    assert_valid_json(&json);
+    assert!(json.contains("\"runner\":\"cargo\""), "{json}");
+    assert!(json.contains("\"verdict\":\"pass\""), "{json}");
+
+    // Nextest selection path: real nextest when present, else a stub on PATH.
+    let real_nextest = std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join("cargo-nextest").is_file()))
+        .unwrap_or(false);
+    if real_nextest {
+        let out = project.run(&["recheck", "--path", ".", "--json"]);
+        assert_code(&out, 0);
+        let json = stdout(&out);
+        assert_valid_json(&json);
+        assert!(json.contains("\"runner\":\"nextest\""), "{json}");
+        assert!(json.contains("\"verdict\":\"pass\""), "{json}");
+    } else {
+        let bin = std::env::temp_dir().join(format!("bloodrust-fake-nextest-{}", std::process::id()));
+        let _ = fs::create_dir_all(&bin);
+        let stub = bin.join("cargo-nextest");
+        fs::write(
+            &stub,
+            "#!/bin/sh\necho 'Summary [ 0.001s] 2 tests run: 2 passed, 0 skipped'\nexit 0\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = fs::metadata(&stub).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(&stub, perms).unwrap();
+        }
+        let mut parts = vec![bin];
+        if let Some(paths) = std::env::var_os("PATH") {
+            parts.extend(std::env::split_paths(&paths));
+        }
+        let path = std::env::join_paths(parts).unwrap();
+        let out = run_in_with_path(&project.0, &["recheck", "--path", ".", "--json"], &path);
+        assert_code(&out, 0);
+        let json = stdout(&out);
+        assert_valid_json(&json);
+        assert!(json.contains("\"runner\":\"nextest\""), "{json}");
+        assert!(json.contains("\"passed\":2"), "{json}");
+    }
+}
+
+#[test]
+fn recheck_split_template_prints_and_writes_valid_layout() {
+    let project = Project::new("split-template");
+    let out = project.run(&["recheck", "--split-template"]);
+    assert_code(&out, 0);
+    let text = stdout(&out);
+    for needle in [
+        "--- file: Cargo.toml ---",
+        "--- file: heavy-macros/Cargo.toml ---",
+        "proc-macro = true",
+        "--- file: app/Cargo.toml ---",
+        "BloodrustHeavy",
+    ] {
+        assert!(text.contains(needle), "missing {needle}");
+    }
+    assert!(!text.contains('\u{2014}'));
+
+    let out = project.run(&["recheck", "--split-template", "--split-dir", "split-out"]);
+    assert_code(&out, 0);
+    assert!(project.0.join("split-out/Cargo.toml").is_file());
+    assert!(project.0.join("split-out/heavy-macros/Cargo.toml").is_file());
+    assert!(project.0.join("split-out/app/src/lib.rs").is_file());
+    assert!(!project.read("split-out/heavy-macros/Cargo.toml").contains('\u{2014}'));
+}
+
+const AUTOTUNE_FIXTURE_HARNESS: &str = r#"
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut unroll = 1u64;
+    let mut oracle = false;
+    let mut bench = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--oracle" => oracle = true,
+            "--bench" => bench = true,
+            "--unroll" => {
+                if let Some(v) = args.get(i + 1) { unroll = v.parse().unwrap_or(1); }
+                i += 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if oracle {
+        println!("oracle_mismatches=0");
+        return;
+    }
+    if bench {
+        let ns = if unroll >= 4 { 1000u64 } else { 2000u64 };
+        println!("ops=100");
+        println!("elapsed_ns={}", ns * 100);
+        println!("checksum=42");
+        println!("oracle_mismatches=0");
+        return;
+    }
+    println!("oracle_mismatches=0");
+}
+"#;
+
+fn autotune_fixture(name: &str) -> Project {
+    let project = Project::new(name);
+    project
+        .write(
+            "Cargo.toml",
+            "[workspace]\nresolver = \"2\"\nmembers = [\"crates/bloodrust\"]\n",
+        )
+        .write(
+            "crates/bloodrust/Cargo.toml",
+            "[package]\nname = \"bloodrust\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .write("crates/bloodrust/src/lib.rs", "pub fn ready() -> bool { true }\n")
+        .write("crates/bloodrust/examples/autotune_kernel.rs", AUTOTUNE_FIXTURE_HARNESS);
+    project
+}
+
+#[test]
+fn autotune_dry_run_prints_knob_space_trials_perf_and_commands() {
+    let project = autotune_fixture("autotune-dry");
+    let out = project.run(&["autotune", "--path", ".", "--dry-run"]);
+    assert_code(&out, 0);
+    let text = stdout(&out);
+    for needle in [
+        "autotune plan (dry-run)",
+        "unroll = [1, 4]",
+        "trials: 16",
+        "oracle gate:",
+        "perf counters:",
+        "commands:",
+        "--oracle",
+        "--bench",
+    ] {
+        assert!(text.contains(needle), "missing {needle} in {text}");
+    }
+    assert!(!project.0.join("target").exists(), "dry-run must not build");
+
+    let json_out = project.run(&["autotune", "--path", ".", "--dry-run", "--json"]);
+    assert_code(&json_out, 0);
+    let json = stdout(&json_out);
+    assert_valid_json(&json);
+    assert!(json.contains("\"schema\":\"bloodrust-autotune-plan/v1\""), "{json}");
+    assert!(json.contains("\"trials\":16"), "{json}");
+
+    let bad = project.run(&["autotune", "--path", ".", "--knobs", "unroll=3"]);
+    assert_code(&bad, 2);
+}
+
+#[test]
+fn autotune_json_runs_trials_and_reports_winner() {
+    let project = autotune_fixture("autotune-json");
+    let out = project.run(&[
+        "autotune",
+        "--path",
+        ".",
+        "--knobs",
+        "unroll=1,4;layout=soa",
+        "--runs",
+        "2",
+        "--json",
+    ]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert_valid_json(&json);
+    for field in [
+        "\"schema\":\"bloodrust-autotune/v1\"",
+        "\"runs\":2",
+        "\"perf_counters\":",
+        "\"oracle\":\"pass\"",
+        "\"ns_per_op\":",
+        "\"speedup_vs_baseline\":",
+        "\"winner\":",
+        "\"verdict\":\"pass\"",
+    ] {
+        assert!(json.contains(field), "missing {field} in {json}");
+    }
+    assert!(json.contains("\"status\":\"accepted\""), "{json}");
+    assert!(json.contains("\"speedup_vs_baseline\":2.0"), "{json}");
+
+    let text = project.run(&["autotune", "--path", ".", "--knobs", "unroll=1,4", "--runs", "2"]);
+    assert_code(&text, 0);
+    let out = stdout(&text);
+    for needle in ["autotune result", "leaderboard", "winner:", "verdict: pass", "oracle"] {
+        assert!(out.contains(needle), "missing {needle} in {out}");
+    }
+}
