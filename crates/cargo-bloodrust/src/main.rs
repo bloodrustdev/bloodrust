@@ -72,7 +72,7 @@ cargo bloodrust init [--dir PATH] [--dry-run] [--force] [--json] [--cranelift] [
                      [--minimal-debug] [--wasm] [--write-profiles]
 
 Inspects the Cargo workspace or crate and writes bloodrust.toml plus .cargo/config.toml:
-    Dev loop: Cranelift when nightly supports it, wild/mold/lld fast linker (graceful fallback)
+    Dev loop: Cranelift when nightly supports it, bald/wild/mold/lld fast linker (graceful fallback)
     Release loop: thin LTO, codegen-units = 1, target-cpu=native, PGO-ready bloodrust profile
     Gate preset: oracle command and [gate] section for `cargo bloodrust gate --json`
 

@@ -22,7 +22,7 @@ Exit codes:
 ## `init`
 
 Writes `.cargo/config.toml` and `bloodrust.toml`. Existing files are kept unless
-`--force` is given. `.cargo/config.toml` selects `mold` or `lld` when one is on
+`--force` is given. `.cargo/config.toml` selects `bald`, `wild`, `mold` or `lld` when one is on
 `PATH` (the flag is commented out when neither is), sets `[profile.dev]`
 `split-debuginfo = "unpacked"` and `debug = "line-tables-only"`, and uses
 `debug = 0` instead with `--minimal-debug`. `--cranelift` needs a nightly

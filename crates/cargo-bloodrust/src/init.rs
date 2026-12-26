@@ -1,7 +1,7 @@
 //! `cargo bloodrust init`: scaffold fast-compile config, budgets and profiles.
 
 use crate::json::Json;
-use crate::slim::{detect_linkers, pick_linker, probe_cranelift};
+use crate::slim::{detect_linkers, linker_rustflags_toml, pick_linker, probe_cranelift, write_bald_shim};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -170,20 +170,32 @@ pub fn render_cargo_config(
         out.push_str("]\n");
         if let Some(name) = pick_linker(linkers) {
             let installed = match name {
+                "bald" => linkers.bald,
                 "wild" => linkers.wild,
                 "mold" => linkers.mold,
                 "lld" => linkers.lld,
                 _ => false,
             };
-            out.push_str("# Fast linker (wild > mold > lld). Falls back gracefully if not installed.\n");
+            out.push_str(
+                "# Fast linker (bald > wild > mold > lld on Linux). Falls back gracefully if not installed.\n",
+            );
+            if name == "bald" {
+                out.push_str(
+                    "# bald is reached through the gcc ld.bfd shim in .cargo/bloodrust-bald (keep that file).\n",
+                );
+            }
             if !installed {
                 out.push_str("# Not on PATH when generated; install it or remove this rustflags line.\n# ");
             }
-            out.push_str("rustflags = [\"-C\", \"link-arg=-fuse-ld=");
-            out.push_str(name);
-            out.push_str("\", \"-C\", \"target-cpu=native\"]\n");
+            let flags = linker_rustflags_toml(name);
+            let flags = flags.strip_suffix(']').unwrap_or(&flags);
+            out.push_str("rustflags = ");
+            out.push_str(flags);
+            out.push_str(", \"-C\", \"target-cpu=native\"]\n");
         } else {
-            out.push_str("# Install wild, mold or lld, then add: rustflags = [\"-C\", \"link-arg=-fuse-ld=mold\"]\n");
+            out.push_str(
+                "# Install bald, wild, mold or lld, then add: rustflags = [\"-C\", \"link-arg=-fuse-ld=mold\"]\n",
+            );
             out.push_str("rustflags = [\"-C\", \"target-cpu=native\"]\n");
         }
     }
@@ -497,6 +509,19 @@ pub fn run(opts: &InitOptions) -> i32 {
         outcome: config_outcome,
     });
 
+    if pick_linker(&linkers) == Some("bald")
+        && matches!(config_outcome, WriteOutcome::Written | WriteOutcome::SkippedExists)
+        && !opts.dry_run
+    {
+        let effective = fs::read_to_string(&config_path).unwrap_or_default();
+        if effective.contains(crate::slim::BALD_SHIM_DIR) {
+            if let Err(err) = write_bald_shim(dir) {
+                eprintln!("error: cannot write bald shim: {err}");
+                return 1;
+            }
+        }
+    }
+
     let toml_path = dir.join("bloodrust.toml");
     let toml_content = render_bloodrust_toml(&project);
     let (toml_outcome, toml_old) = match write_scaffold(&toml_path, &toml_content, opts.dry_run, opts.force) {
@@ -607,6 +632,7 @@ mod tests {
     #[test]
     fn render_cargo_config_uses_linker_priority() {
         let linkers = crate::slim::LinkerSet {
+            bald: false,
             wild: true,
             mold: true,
             lld: false,
@@ -615,6 +641,24 @@ mod tests {
         assert!(text.contains("-fuse-ld=wild"), "{text}");
         assert!(text.contains("target-cpu=native"), "{text}");
         assert!(text.contains("cranelift"), "{text}");
+    }
+
+    #[test]
+    fn render_cargo_config_selects_bald_through_shim() {
+        let linkers = crate::slim::LinkerSet {
+            bald: true,
+            wild: true,
+            mold: true,
+            lld: true,
+        };
+        if !crate::slim::bald_supported_on(std::env::consts::OS) {
+            return;
+        }
+        let text = render_cargo_config(false, false, false, &linkers);
+        assert!(text.contains("-B.cargo/bloodrust-bald"), "{text}");
+        assert!(text.contains("-fuse-ld=bfd"), "{text}");
+        assert!(text.contains("target-cpu=native"), "{text}");
+        assert_eq!(crate::slim::detect_configured_linker(&text).as_deref(), Some("bald"));
     }
 
     #[test]
