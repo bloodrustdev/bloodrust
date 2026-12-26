@@ -46,7 +46,6 @@ impl Json {
     }
 
     /// Renders compact JSON (single line, no spaces).
-    #[cfg(test)]
     pub fn to_compact(&self) -> String {
         let mut out = String::new();
         self.write_compact(&mut out);

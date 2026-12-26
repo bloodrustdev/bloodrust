@@ -9,6 +9,7 @@ mod config;
 mod exec;
 mod init;
 mod json;
+mod slim;
 mod toml;
 mod util;
 mod vsblood;
@@ -29,6 +30,7 @@ COMMANDS:
     init     Scaffold .cargo/config.toml, bloodrust.toml and release profiles
     bench    Measure build, artifacts, benchmark, oracle and CI cost; write proof files
     audit    Static and build audit for unsafe, allocations, config and deps
+    slim     Compile-time and target/ disk hill-climber (alias: compile-audit)
 
 OPTIONS:
     -h, --help       Show this help
@@ -95,6 +97,26 @@ Options:
     --strict      Exit non-zero when errors are found
 ";
 
+const SLIM_HELP: &str = "\
+cargo bloodrust slim [--path DIR] [--json] [--apply] [--dry-run] [--measure] [--cranelift-dev] [--preset NAME]
+cargo bloodrust compile-audit [same options]
+
+Diagnoses compile-time and target/ disk bloat on any Rust workspace: heavy
+proc-macro crates, full debug info, linker choice, the Cranelift dev backend,
+profile settings, duplicate crate versions, feature flags, unshared
+CARGO_TARGET_DIR and sccache/RUSTC_WRAPPER status. Alias: compile-audit.
+
+Options:
+    --path DIR       Workspace directory (default: .)
+    --json           Emit a single compact JSON report on stdout
+    --apply          Apply safe absent-only profile and .cargo/config.toml edits
+    --dry-run        Preview --apply changes without writing anything
+    --measure        Measure the 4-row CI-cost receipt plus stripped binary size
+                     (with --apply, measures before and after and prints deltas)
+    --cranelift-dev  Emit the fallback-safe Cranelift dev helper preset
+    --preset NAME    Dev loop preset: cranelift-dev or dev-fast
+";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = dispatch(&args);
@@ -119,6 +141,7 @@ fn dispatch(args: &[String]) -> i32 {
                     "init" => print!("{INIT_HELP}"),
                     "bench" => print!("{BENCH_HELP}"),
                     "audit" => print!("{AUDIT_HELP}"),
+                    "slim" | "compile-audit" => print!("{SLIM_HELP}"),
                     _ => print!("{HELP}"),
                 }
             } else {
@@ -133,6 +156,7 @@ fn dispatch(args: &[String]) -> i32 {
         "init" => run_init(rest),
         "bench" => run_bench(rest),
         "audit" => run_audit(rest),
+        "slim" | "compile-audit" => run_slim(rest),
         other => {
             eprintln!("error: unknown command `{other}`");
             eprintln!("Run `cargo bloodrust --help` for usage.");
@@ -262,6 +286,41 @@ fn run_audit(args: &[String]) -> i32 {
     audit::run(&opts)
 }
 
+fn run_slim(args: &[String]) -> i32 {
+    let mut opts = slim::SlimOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{SLIM_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, SLIM_HELP),
+            },
+            "--json" => opts.json = true,
+            "--apply" => opts.apply = true,
+            "--dry-run" => opts.dry_run = true,
+            "--measure" => opts.measure = true,
+            "--cranelift-dev" => opts.cranelift_dev = true,
+            "--preset" => match reader.value_for(flag, inline) {
+                Ok(value) if value == "cranelift-dev" || value == "dev-fast" => opts.preset = Some(value),
+                Ok(value) => {
+                    return usage_error(
+                        &format!("unknown preset `{value}` (expected cranelift-dev or dev-fast)"),
+                        SLIM_HELP,
+                    )
+                }
+                Err(err) => return usage_error(&err, SLIM_HELP),
+            },
+            other => return usage_error(&format!("unknown option `{other}`"), SLIM_HELP),
+        }
+    }
+    slim::run(&opts)
+}
+
 fn usage_error(message: &str, help: &str) -> i32 {
     eprintln!("error: {message}");
     eprintln!();
@@ -308,5 +367,12 @@ mod tests {
         assert_eq!(dispatch(&["audit".to_owned(), "--dir".to_owned()]), 2);
         assert_eq!(dispatch(&["bench".to_owned(), "--runs".to_owned(), "0".to_owned()]), 2);
         assert_eq!(dispatch(&["bench".to_owned(), "--runs=abc".to_owned()]), 2);
+        assert_eq!(dispatch(&["slim".to_owned(), "--bogus".to_owned()]), 2);
+        assert_eq!(
+            dispatch(&["compile-audit".to_owned(), "--preset".to_owned(), "nope".to_owned()]),
+            2
+        );
+        assert_eq!(dispatch(&["slim".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["compile-audit".to_owned(), "--help".to_owned()]), 0);
     }
 }

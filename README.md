@@ -8,7 +8,7 @@ subcommand that enforces budgets, a GitHub Action and an AI agent plugin.
 | Part | What it does |
 | --- | --- |
 | `crates/bloodrust` | `BumpArena`, zero-copy byte helpers, `verified_unsafe!`, differential oracle and state-machine runners, `blood_ffi` bridge |
-| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit` and `bench`, with JSON and Markdown proof output |
+| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit`, `bench` and `slim` (alias `compile-audit`), with JSON and Markdown proof output |
 | `examples/evm-log-hybrid` | ERC-20 `Transfer` decoder in Rust and Blood with a differential oracle |
 | `action/` | `bloodrust-gate` composite GitHub Action |
 | `plugin/` | `/bloodrust` skill, `verify.md` template and pre-PR hook |
@@ -23,6 +23,7 @@ $EDITOR bloodrust.toml                  # set the build, artifacts, bench and or
 cargo bloodrust audit --strict
 cargo bloodrust bench                   # writes bloodrust-proof.json and bloodrust-proof.md
 cargo bloodrust bench --ci-cost         # adds the 4 CI-cost rows: target/ MB, cold release, dev and release rebuilds
+cargo bloodrust slim --json             # compile-time and target/ disk diagnosis for agents
 ```
 
 A check with no configured command is reported as SKIP, not as a failure, so
@@ -103,6 +104,77 @@ The two builds are not identical: Blood keeps overflow checks and targets
 Haswell or newer, while the Rust release build does neither. Building Rust for
 `x86-64-v3` did not change the picture (5.91 against 9.99). Treat the numbers
 as one example on one machine, not as a language comparison.
+
+## Compile-time and `target/` disk hill-climbing
+
+`cargo bloodrust slim` (alias `compile-audit`) diagnoses compile-time and
+`target/` disk bloat on any Rust workspace and can apply safe, absent-only
+fixes. It never runs a build unless `--measure` is passed.
+
+```sh
+cargo bloodrust slim --path . --json                  # compact report for agents
+cargo bloodrust slim --path . --apply --dry-run       # preview edits without writing
+cargo bloodrust slim --path . --apply                 # add absent profile keys and an installed fast linker
+cargo bloodrust slim --path . --apply --cranelift-dev # add the fallback-safe Cranelift dev preset
+cargo bloodrust slim --path . --measure               # 4-row receipt, stripped binary size, Cranelift rebuild
+cargo bloodrust compile-audit --path . --json         # alias for slim
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--path DIR` | Workspace to inspect (default: `.`) |
+| `--json` | Emit one compact JSON object on stdout with `summary`, `environment`, `target`, `profiles`, ranked `findings`, `applied` (with `--apply`), `receipt` (with `--measure`), `cranelift_available`, `fast_linker` and `dev_loop_preset` |
+| `--apply` | Add only absent keys to `Cargo.toml` and `.cargo/config.toml`, keeping a `.bak` copy of each modified file; the second run is a no-op |
+| `--dry-run` | Preview `--apply` edits without writing anything |
+| `--measure` | Reuse the `ci_cost` machinery for the 4-row receipt plus the stripped release binary size; with `--apply`, measure before and after and print exact deltas. Edited source files are restored byte for byte |
+| `--cranelift-dev` | Emit `.cargo/bloodrust-dev.sh`, which uses nightly Cranelift for `[profile.dev]` when installed and falls back to stable `cargo build`; `--preset dev-fast` is an alias |
+
+What it looks for: heavy proc-macro crates in `Cargo.lock`, full debug info in
+`[profile.dev]` or `[profile.dev.package."*"]`, linker choice (`wild` > `mold` >
+`lld`, and `--apply` only configures an installed linker), the Cranelift dev
+backend, `codegen-units`, `split-debuginfo`, `incremental` and `strip` settings,
+duplicate crate versions, full/derive feature flags, unshared
+`CARGO_TARGET_DIR` across sibling workspaces, and `sccache` / `RUSTC_WRAPPER`
+status.
+
+`cargo bloodrust init --cranelift` writes the direct nightly snippet into
+`.cargo/config.toml`; `slim --apply --cranelift-dev` is the fallback-safe preset
+that never puts unstable keys in shared config for stable builds.
+The Cranelift dev preset probes for nightly plus `rustc-codegen-cranelift`
+before using it, prints the install hint
+`rustup toolchain install nightly && rustup component add rustc-codegen-cranelift-preview --toolchain nightly`,
+and otherwise keeps the fast-linker plus `split-debuginfo = "unpacked"` dev
+settings. `[profile.release]` stays on LLVM + LTO.
+
+Receipts measured on 2026-12-26 on pepe-thinkpad (Intel i9-13980HX, 32 logical
+CPUs, Linux 6.12.94 x86-64): rustc 1.100.0, cargo 1.100.0, nightly 1.102.0
+with `rustc-codegen-cranelift`, sccache installed but `RUSTC_WRAPPER` unset,
+`CARGO_TARGET_DIR` unset, no `mold`, `wild` or `lld` on `PATH`.
+Produced by `cargo bloodrust slim --path . --measure`:
+
+| Row | Value |
+| --- | --- |
+| `target/` MB | 84.952 |
+| cold release s | 8.065 |
+| dev 1-line rebuild s | 0.899 |
+| release 1-line rebuild s | 2.250 |
+| stripped native binary size | 986696 bytes (963.57 KiB) |
+| Cranelift dev 1-line rebuild s | 0.884 |
+
+Produced by `cargo bloodrust bench --ci-cost` on the same host and date (that
+command does not measure stripped binary size or the Cranelift rebuild):
+
+| Row | Value |
+| --- | --- |
+| `target/` MB | 84.95 |
+| cold release s | 4.460 |
+| dev 1-line rebuild s | 0.355 |
+| release 1-line rebuild s | 0.914 |
+
+Each command cleans and rebuilds `target/` on its own, so the rows differ
+slightly. The host was shared with other builds during this run, so the
+timing rows vary between runs. Treat these as one machine's sample, not a
+guarantee.
 
 ## Agent plugin
 

@@ -214,7 +214,7 @@ fn clean_target_dir(target: &Path, root: &Path) -> io::Result<()> {
     fs::remove_dir_all(target)
 }
 
-fn resolve_source_file(cfg: &Config) -> Option<PathBuf> {
+pub(crate) fn resolve_source_file(cfg: &Config) -> Option<PathBuf> {
     if let Some(configured) = &cfg.ci_cost.source_file {
         let path = Path::new(configured);
         let resolved = if path.is_absolute() {
@@ -321,7 +321,13 @@ fn unique_token(tag: &str) -> String {
     format!("{}-{tag}-{nanos}-{seq}", std::process::id())
 }
 
-fn measure_edit_build(path: &Path, command: &str, root: &Path, envs: &[(&str, &str)], tag: &str) -> StepResult {
+pub(crate) fn measure_edit_build(
+    path: &Path,
+    command: &str,
+    root: &Path,
+    envs: &[(&str, &str)],
+    tag: &str,
+) -> StepResult {
     let original = match fs::read(path) {
         Ok(bytes) => bytes,
         Err(err) => {

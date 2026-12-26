@@ -12,6 +12,10 @@ cargo +nightly miri test -p bloodrust --lib
 ./target/release/cargo-bloodrust audit --strict
 ./target/release/cargo-bloodrust bench
 ./target/release/cargo-bloodrust bench --ci-cost
+./target/release/cargo-bloodrust slim --path . --json
+./target/release/cargo-bloodrust slim --path . --apply --dry-run
+./target/release/cargo-bloodrust compile-audit --path . --json
+./target/release/cargo-bloodrust slim --path . --measure
 ```
 
 With Blood v0.0.22 installed, also verify the static link and the hybrid gate:

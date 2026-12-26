@@ -391,3 +391,244 @@ fn audit_warns_on_loop_allocations_and_slow_dependencies() {
         assert!(text.contains(needle), "missing {needle}: {text}");
     }
 }
+
+/// Minimal recursive JSON validator for the slim `--json` output.
+fn assert_valid_json(text: &str) {
+    let bytes = text.trim().as_bytes();
+    let mut pos = 0usize;
+    fn skip_ws(b: &[u8], p: &mut usize) {
+        while *p < b.len() && matches!(b[*p], b' ' | b'\n' | b'\r' | b'\t') {
+            *p += 1;
+        }
+    }
+    fn string(b: &[u8], p: &mut usize) -> Result<(), String> {
+        if b.get(*p) != Some(&b'"') {
+            return Err(format!("expected string at {p}"));
+        }
+        *p += 1;
+        while *p < b.len() {
+            match b[*p] {
+                b'"' => {
+                    *p += 1;
+                    return Ok(());
+                }
+                b'\\' => *p += 2,
+                c if c < 0x20 => return Err(format!("control char at {p}")),
+                _ => *p += 1,
+            }
+        }
+        Err(String::from("unterminated string"))
+    }
+    fn value(b: &[u8], p: &mut usize) -> Result<(), String> {
+        skip_ws(b, p);
+        match b.get(*p).copied() {
+            Some(b'"') => string(b, p),
+            Some(b'{') => {
+                *p += 1;
+                skip_ws(b, p);
+                if b.get(*p) == Some(&b'}') {
+                    *p += 1;
+                    return Ok(());
+                }
+                loop {
+                    skip_ws(b, p);
+                    string(b, p)?;
+                    skip_ws(b, p);
+                    if b.get(*p) != Some(&b':') {
+                        return Err(format!("expected ':' at {p}"));
+                    }
+                    *p += 1;
+                    value(b, p)?;
+                    skip_ws(b, p);
+                    match b.get(*p) {
+                        Some(b',') => *p += 1,
+                        Some(b'}') => {
+                            *p += 1;
+                            return Ok(());
+                        }
+                        _ => return Err(format!("expected ',' or '}}' at {p}")),
+                    }
+                }
+            }
+            Some(b'[') => {
+                *p += 1;
+                skip_ws(b, p);
+                if b.get(*p) == Some(&b']') {
+                    *p += 1;
+                    return Ok(());
+                }
+                loop {
+                    value(b, p)?;
+                    skip_ws(b, p);
+                    match b.get(*p) {
+                        Some(b',') => *p += 1,
+                        Some(b']') => {
+                            *p += 1;
+                            return Ok(());
+                        }
+                        _ => return Err(format!("expected ',' or ']' at {p}")),
+                    }
+                }
+            }
+            Some(b't') if b[*p..].starts_with(b"true") => {
+                *p += 4;
+                Ok(())
+            }
+            Some(b'f') if b[*p..].starts_with(b"false") => {
+                *p += 5;
+                Ok(())
+            }
+            Some(b'n') if b[*p..].starts_with(b"null") => {
+                *p += 4;
+                Ok(())
+            }
+            Some(c) if c == b'-' || c.is_ascii_digit() => {
+                while *p < b.len() && (b[*p].is_ascii_digit() || matches!(b[*p], b'-' | b'+' | b'.' | b'e' | b'E')) {
+                    *p += 1;
+                }
+                Ok(())
+            }
+            other => Err(format!("unexpected {other:?} at {p}")),
+        }
+    }
+    value(bytes, &mut pos).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{text}"));
+    skip_ws(bytes, &mut pos);
+    assert_eq!(pos, bytes.len(), "trailing data in JSON: {text}");
+}
+
+const SLIM_LOCK: &str = "version = 3\n\n\
+[[package]]\nname = \"fixture\"\nversion = \"0.1.0\"\n\n\
+[[package]]\nname = \"serde_derive\"\nversion = \"1.0.200\"\n\n\
+[[package]]\nname = \"syn\"\nversion = \"1.0.109\"\n\n\
+[[package]]\nname = \"syn\"\nversion = \"2.0.60\"\n\n\
+[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\n\n\
+[[package]]\nname = \"foo\"\nversion = \"2.0.0\"\n";
+
+#[test]
+fn slim_json_reports_findings_and_valid_json_on_temp_crate() {
+    let project = Project::new("slim-json");
+    project
+        .write(
+            "Cargo.toml",
+            &format!(
+                "{MANIFEST}\n[dependencies]\ntokio = {{ version = \"1\", features = [\"full\"] }}\nserde = {{ version = \"1\", features = [\"derive\"] }}\n"
+            ),
+        )
+        .write("Cargo.lock", SLIM_LOCK)
+        .write(".cargo/config.toml", "[profile.dev]\ndebug = 2\n")
+        .write("src/lib.rs", "pub fn answer() -> u32 { 42 }\n");
+    let out = project.run(&["slim", "--path", ".", "--json"]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert_valid_json(&json);
+    for field in [
+        "\"schema\":\"bloodrust-slim/v1\"",
+        "\"cranelift_available\":",
+        "\"fast_linker\":",
+        "\"dev_loop_preset\":",
+        "\"id\":\"dev-full-debuginfo\"",
+        "\"id\":\"proc-macro-heavy\"",
+        "\"id\":\"duplicate-versions\"",
+        "\"id\":\"heavy-features\"",
+        "\"target\":{",
+        "\"profiles\":{",
+    ] {
+        assert!(json.contains(field), "missing {field} in {json}");
+    }
+    assert!(!json.contains('\u{2014}'));
+
+    // Missing manifest is a clean error, not a panic.
+    let empty = Project::new("slim-empty");
+    let out = empty.run(&["slim", "--json"]);
+    assert_code(&out, 1);
+}
+
+#[test]
+fn slim_apply_dry_run_apply_twice_and_cranelift_preset() {
+    let project = Project::new("slim-apply");
+    let manifest = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[profile.dev]\ndebug = 2\nopt-level = 1\n";
+    let config = "# keep this\n[profile.dev]\nopt-level = 1\n";
+    project
+        .write("Cargo.toml", manifest)
+        .write(".cargo/config.toml", config)
+        .write("src/lib.rs", "pub fn answer() -> u32 { 42 }\n");
+
+    let dry = project.run(&["slim", "--apply", "--dry-run"]);
+    assert_code(&dry, 0);
+    assert!(stdout(&dry).contains("would_"), "{}", stdout(&dry));
+    assert_eq!(project.read("Cargo.toml"), manifest);
+    assert_eq!(project.read(".cargo/config.toml"), config);
+    assert!(!project.0.join("Cargo.toml.bak").exists());
+    assert!(!project.0.join(".cargo/config.toml.bak").exists());
+
+    let first = project.run(&["slim", "--apply"]);
+    assert_code(&first, 0);
+    let manifest_after = project.read("Cargo.toml");
+    let config_after = project.read(".cargo/config.toml");
+    assert!(
+        manifest_after.contains("debug = 2"),
+        "user debug kept: {manifest_after}"
+    );
+    assert!(manifest_after.contains("opt-level = 1"), "user opt-level kept");
+    assert!(
+        manifest_after.contains("[profile.dev.package.\"*\"]"),
+        "{manifest_after}"
+    );
+    assert!(manifest_after.contains("lto = \"thin\""), "{manifest_after}");
+    assert_eq!(project.read("Cargo.toml.bak"), manifest);
+    assert!(config_after.contains("# keep this"), "{config_after}");
+    assert!(config_after.contains("opt-level = 1"), "{config_after}");
+    assert!(
+        config_after.contains("split-debuginfo = \"unpacked\""),
+        "{config_after}"
+    );
+    assert!(!config_after.contains("codegen-backend ="), "{config_after}");
+    assert_eq!(project.read(".cargo/config.toml.bak"), config);
+
+    let second = project.run(&["slim", "--apply"]);
+    assert_code(&second, 0);
+    assert!(stdout(&second).contains("no changes"), "{}", stdout(&second));
+    assert_eq!(project.read("Cargo.toml"), manifest_after);
+    assert_eq!(project.read(".cargo/config.toml"), config_after);
+
+    let presets = project.run(&["slim", "--apply", "--cranelift-dev"]);
+    assert_code(&presets, 0);
+    let script = project.read(".cargo/bloodrust-dev.sh");
+    assert!(script.contains("exec cargo build \"$@\""), "{script}");
+    assert!(script.contains("-Zcodegen-backend=cranelift"), "{script}");
+    let config_with_preset = project.read(".cargo/config.toml");
+    assert!(
+        config_with_preset.contains("cranelift-dev preset"),
+        "{config_with_preset}"
+    );
+    assert!(
+        !config_with_preset.contains("codegen-backend ="),
+        "{config_with_preset}"
+    );
+    let manifest_with_preset = project.read("Cargo.toml");
+    assert_eq!(manifest_with_preset, manifest_after);
+    assert_eq!(project.read("Cargo.toml"), manifest_after);
+
+    let again = project.run(&["slim", "--apply", "--preset", "dev-fast"]);
+    assert_code(&again, 0);
+    assert!(stdout(&again).contains("no changes"), "{}", stdout(&again));
+    assert_eq!(project.read(".cargo/config.toml"), config_with_preset);
+    assert_eq!(project.read("Cargo.toml"), manifest_with_preset);
+}
+
+#[test]
+fn compile_audit_alias_matches_slim() {
+    let project = Project::new("slim-alias");
+    project
+        .write("Cargo.toml", MANIFEST)
+        .write(".cargo/config.toml", CARGO_CONFIG)
+        .write("src/lib.rs", "pub fn f() {}\n");
+    let alias = project.run(&["compile-audit", "--json"]);
+    let slim = project.run(&["bloodrust", "slim", "--json"]);
+    assert_code(&alias, 0);
+    assert_code(&slim, 0);
+    let alias_json = stdout(&alias);
+    assert_valid_json(&alias_json);
+    assert_eq!(alias_json, stdout(&slim));
+    assert!(alias_json.contains("\"schema\":\"bloodrust-slim/v1\""), "{alias_json}");
+}
