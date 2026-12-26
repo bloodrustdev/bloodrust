@@ -7,8 +7,9 @@ subcommand that enforces budgets, a GitHub Action and an AI agent plugin.
 
 | Part | What it does |
 | --- | --- |
-| `crates/bloodrust` | `BumpArena`, zero-copy byte helpers, `verified_unsafe!`, differential oracle and state-machine runners, `blood_ffi` bridge |
-| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit`, `bench`, `slim` (alias `compile-audit`), `hot-audit`, `forge`, `recheck` and `autotune`, with JSON and proof output |
+| `crates/bloodrust` | `BumpArena`, zero-copy byte helpers, `verified_unsafe!`, differential oracle and state-machine runners, `blood_ffi` bridge, `spsc` ring, aligned/hugepage memory and `uring` helper |
+| `crates/bloodrust-jit` | Runtime x86_64 predicate JIT for columnar and EVM log filters with a reference interpreter fallback |
+| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit`, `bench`, `slim` (alias `compile-audit`), `hot-audit`, `cache-audit` (alias `false-sharing`), `forge`, `recheck` and `autotune`, with JSON and proof output |
 | `examples/evm-log-hybrid` | ERC-20 `Transfer` decoder in Rust and Blood with a differential oracle |
 | `action/` | `bloodrust-gate` composite GitHub Action |
 | `plugin/` | `/bloodrust` skill, `verify.md` template and pre-PR hook |
@@ -536,6 +537,147 @@ the winning trial moves with host noise; treat ns/op as one shared machine's
 sample, not a guarantee. `cargo bloodrust autotune --miri` on the same host
 reported `miri: miri 0.1.0 (3839a756d1 2026-12-08) gate on winning candidate:
 pass` and `verdict: pass`.
+
+## v0.4.0 zero-syscall primitives, cache-audit and bloodrust-jit
+
+Version 0.4.0 adds `bloodrust::spsc`, `bloodrust::mem`, `bloodrust::uring`,
+`cargo bloodrust cache-audit` and the `bloodrust-jit` crate. Both `bloodrust`
+and `cargo-bloodrust` stay zero-dependency; `bloodrust-jit` has no runtime
+dependencies and uses `bloodrust` only as a dev-dependency for the oracle.
+
+### `bloodrust::spsc`
+
+Thread-per-core lock-free bounded SPSC ring. `SpscRing::new(capacity)` returns
+a `Producer<T>` and `Consumer<T>`; capacity rounds up to a power of two
+(minimum 2), storage is allocated once, and `push`/`pop` never allocate. `head`
+and `tail` sit on separate 64-byte `CachePadded` lines, with Release stores and
+Acquire loads pairing slots between producer and consumer. Miri runs the small
+concurrency tests in CI.
+
+```rust
+use bloodrust::spsc::SpscRing;
+let (tx, rx) = SpscRing::<u64>::new(1024);
+tx.push(7).unwrap();
+assert_eq!(rx.pop(), Some(7));
+```
+
+Receipt (measured 2026-12-26 on pepe-thinkpad, x86_64 Linux 6.12.94, release
+build, `cargo run --release -p bloodrust --example spsc_throughput --locked`,
+2,000,000 items, capacity 4096, median of 5 wall-clock runs; hardware counters
+unavailable because `perf_event_paranoid = 3`):
+
+| Implementation | ns/item | items/s |
+| --- | ---: | ---: |
+| `bloodrust::spsc` | 44.32 | 22,561,688 |
+| `std::sync::mpsc` (`sync_channel(1024)`) | 22.77 | 43,918,939 |
+| `Mutex<VecDeque>` (capacity 4096) | 188.22 | 5,313,051 |
+
+In this unbatched ping-pong workload the SPSC ring is slower than
+`std::sync::mpsc` and faster than the mutex queue; the numbers are reported as
+measured.
+
+### `bloodrust::mem`: aligned and hugepage-backed buffers
+
+`AlignedBuffer::new(len, align)` owns a zero-initialised allocation aligned to
+any power of two. `AlignedBuffer::hugepage(len)` rounds to 2 MiB, aligns to
+`HUGEPAGE_SIZE`, calls `madvise(MADV_HUGEPAGE)` with a raw syscall on Linux,
+touches the pages, and reports the truth from `/proc/self/smaps`.
+`hugepage_backing()` returns `Some(true)`, `Some(false)` or `None` when the
+platform cannot observe it; hugepages are never assumed. Non-Linux and Miri
+use a plain aligned-allocation fallback with no syscalls.
+
+Receipt (measured 2026-12-26 on pepe-thinkpad,
+`cargo run --release -p bloodrust --example hugepage_probe --locked`):
+
+- plain `AlignedBuffer::new(4096, 4096)`: aligned, `hugepage_backing = Some(false)`, `AnonHugePages = 0`
+- `AlignedBuffer::hugepage(4096)`: `alloc_len = 2097152`, `align = 2097152`, `hint_applied = true`, `smaps_anon_hugepages = Some(2097152)` (2 MiB), `hugepage_backing = Some(true)`
+
+### `bloodrust::uring`: io_uring with SQPOLL and fixed buffers
+
+A raw-syscall io_uring helper for Linux x86_64/aarch64 (no external
+dependencies): ring setup with optional `IORING_SETUP_SQPOLL`, a runtime
+`probe()` that reports capability and SQPOLL outcome, `IORING_REGISTER_BUFFERS`
+ownership of registered buffers, and synchronous `write_fixed`/`read_fixed`
+operations with `IORING_OP_WRITE_FIXED`/`IORING_OP_READ_FIXED`. If SQPOLL is
+refused, `Ring::open(entries, true)` falls back to a normal ring and records
+the reason. Non-Linux and Miri get a stub reporting unsupported; no syscall is
+executed under Miri.
+
+Receipt (measured 2026-12-26 on pepe-thinkpad,
+`cargo run --release -p bloodrust --example uring_probe --locked`):
+
+- capability: `io_uring available (sq_entries=8, cq_entries=16, features=0xffff); SQPOLL available`
+- ring: `sqpoll_requested=true sqpoll_active=true fallback_reason=None`
+- fixed-buffer round trip: `write=50 read=50 buffer_match=true std_oracle_match=true`
+
+### `cargo bloodrust cache-audit` (alias `false-sharing`)
+
+Heuristic static audit of Rust sources for likely 64-byte cache-line false
+sharing. It flags named-field structs with two or more hot fields (atomics,
+`UnsafeCell`, `Mutex`, `RwLock`) that are not separated by `CachePadded<T>`, a
+locally declared `#[repr(align(N))]` wrapper with `N >= 64`, struct-level
+`#[repr(align(N))]` with `N >= 64`, or explicit padding (`pad*`/`_pad*` or an
+array of at least 64 bytes). Comments and strings are scrubbed before parsing.
+This is a source heuristic, not a runtime measurement; false positives and
+negatives are possible.
+
+Options: `--path DIR` (default `.`), `--json` for one compact
+`bloodrust-cache-audit/v1` object (`path`, `files_scanned`,
+`structs_inspected`, `findings` with `file`, `line`, `struct`, `fields`,
+`reason`, `verdict`, plus `findings_count` and `verdict`), and `--strict` to
+exit 1 when findings exist.
+
+Receipt (measured 2026-12-26 on pepe-thinkpad on the checked-in fixtures
+`crates/cargo-bloodrust/tests/fixtures/cache_audit/{naive,padded}`):
+
+```text
+$ cargo bloodrust cache-audit --path crates/cargo-bloodrust/tests/fixtures/cache_audit/naive --strict
+cache-audit: crates/cargo-bloodrust/tests/fixtures/cache_audit/naive (heuristic static audit)
+files scanned: 1
+structs inspected: 1
+FAIL src/lib.rs:3 struct Counters: fields `hits` and `misses`: adjacent hot fields `hits` and `misses` are not separated by a 64-byte cache-line boundary (CachePadded, #[repr(align(64))], or explicit padding); heuristic finding, verify sharing across threads
+verdict: fail (1 findings)
+exit code: 1
+
+$ cargo bloodrust cache-audit --path crates/cargo-bloodrust/tests/fixtures/cache_audit/padded --json
+{"schema":"bloodrust-cache-audit/v1","path":"crates/cargo-bloodrust/tests/fixtures/cache_audit/padded","files_scanned":1,"structs_inspected":1,"findings":[],"findings_count":0,"verdict":"pass"}
+exit code: 0
+```
+
+### `bloodrust-jit`: native predicate specialization
+
+`bloodrust_jit::Predicate` models columnar SQL filters (`I64Cmp`/`U64Cmp` over
+`i64`/`u64` columns with AND, OR, NOT) and EVM log filters (`TopicEq` on
+32-byte word columns plus value comparisons). `CompiledPredicate::compile`
+emits a small x86_64 function into private anonymous memory, writes the code
+first, then `mprotect`s it read-execute (W^X), and unmaps it on drop. `eval`
+evaluates a `Batch` into a byte-per-row output buffer.
+
+The reference `interpret()` function is the differential oracle. On unsupported
+architectures, non-Linux targets, under Miri, or if `mmap`/`mprotect` fails,
+compilation returns a compiled predicate backed by `Engine::Interpreter`;
+`engine()` and `fallback_reason()` report what actually ran. The interpreter is
+Miri-clean and `cargo +nightly miri test -p bloodrust-jit --locked` passes.
+
+Differential oracle receipt (measured 2026-12-26 on pepe-thinkpad,
+`cargo test -p bloodrust-jit --locked -- --nocapture`): engine `native-x86_64`,
+10 representative predicates, seeds `0x5EED_0001` and `0xB100_D002`
+(1592590337 and 2969620482), 800 randomized batches plus empty, single-row,
+`i64`/`u64` min/max, threshold-boundary, all-true and all-false edge cases:
+**0 mismatches**.
+
+Benchmark receipt (measured 2026-12-26 on pepe-thinkpad, release build,
+`cargo run --release -p bloodrust-jit --example jit_predicate --locked`,
+262,144 rows, median of 9 wall-clock runs, compile time measured separately as
+median of 5 compilations):
+
+| Case | Engine | Interpreter ns/row | JIT ns/row | Speedup | Compile us |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `sql_range_and` | native-x86_64 | 35.895 | 13.617 | 2.64x | 10.24 |
+| `sql_or_not` | native-x86_64 | 35.208 | 12.942 | 2.72x | 10.72 |
+| `evm_log_filter` | native-x86_64 | 13.688 | 4.244 | 3.23x | 9.76 |
+
+All three outputs matched the interpreter bit-for-bit (oracle mismatches: 0).
 
 ## Agent plugin
 

@@ -1,0 +1,15 @@
+[package]
+name = "bloodrust-jit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Runtime native machine-code specialization for hot columnar and EVM log filter predicates, with a reference interpreter fallback."
+keywords = ["jit", "predicate", "x86-64", "performance", "no-bloat"]
+categories = ["development-tools", "compilers"]
+
+[dependencies]
+
+[dev-dependencies]
+bloodrust = { path = "../bloodrust", version = "0.4.0" }

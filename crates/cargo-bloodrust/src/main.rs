@@ -5,6 +5,7 @@
 mod audit;
 mod autotune;
 mod bench;
+mod cache_audit;
 mod ci_cost;
 mod config;
 mod exec;
@@ -37,6 +38,7 @@ COMMANDS:
     audit    Static and build audit for unsafe, allocations, config and deps
     slim     Compile-time and target/ disk hill-climber (alias: compile-audit)
     hot-audit Disassemble hot kernels; report bounds-check panics, allocations and spills
+    cache-audit Static heuristic scan for likely 64-byte cache-line false sharing (alias: false-sharing)
     forge    PGO + Fat LTO + native CPU + BOLT pipeline with before/after receipts
     recheck  Git-diff-scoped surgical test and oracle runner
     autotune Measured hill-climber over kernel knobs gated on differential oracle parity
@@ -153,6 +155,20 @@ Options:
     --strict            Exit non-zero when any finding is a violation
 ";
 
+const CACHE_AUDIT_HELP: &str = "\
+cargo bloodrust cache-audit [options]
+
+Static heuristic scan of Rust structs for likely 64-byte cache-line false
+sharing: two or more adjacent hot fields (atomics, UnsafeCell, Mutex, RwLock)
+without CachePadded, #[repr(align(64))] or explicit 64-byte padding between
+them. This is a source heuristic, not a runtime measurement.
+
+Options:
+    --path DIR         Workspace or directory to scan (default: .)
+    --json             Emit one compact bloodrust-cache-audit/v1 object on stdout
+    --strict           Exit non-zero when any finding exists
+";
+
 const FORGE_HELP: &str = "\
 cargo bloodrust forge --bin NAME | --example NAME [options]
 
@@ -242,6 +258,7 @@ fn dispatch(args: &[String]) -> i32 {
                     "audit" => print!("{AUDIT_HELP}"),
                     "slim" | "compile-audit" => print!("{SLIM_HELP}"),
                     "hot-audit" => print!("{HOT_AUDIT_HELP}"),
+                    "cache-audit" | "false-sharing" => print!("{CACHE_AUDIT_HELP}"),
                     "forge" => print!("{FORGE_HELP}"),
                     "recheck" => print!("{RECHECK_HELP}"),
                     "autotune" => print!("{AUTOTUNE_HELP}"),
@@ -261,6 +278,7 @@ fn dispatch(args: &[String]) -> i32 {
         "audit" => run_audit(rest),
         "slim" | "compile-audit" => run_slim(rest),
         "hot-audit" => run_hot_audit(rest),
+        "cache-audit" | "false-sharing" => run_cache_audit(rest),
         "forge" => run_forge(rest),
         "recheck" => run_recheck(rest),
         "autotune" => run_autotune(rest),
@@ -485,6 +503,28 @@ fn run_hot_audit(args: &[String]) -> i32 {
     hot_audit::run(&opts)
 }
 
+fn run_cache_audit(args: &[String]) -> i32 {
+    let mut opts = cache_audit::CacheAuditOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{CACHE_AUDIT_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, CACHE_AUDIT_HELP),
+            },
+            "--json" => opts.json = true,
+            "--strict" => opts.strict = true,
+            other => return usage_error(&format!("unknown option `{other}`"), CACHE_AUDIT_HELP),
+        }
+    }
+    cache_audit::run(&opts)
+}
+
 fn run_forge(args: &[String]) -> i32 {
     let mut opts = forge::ForgeOptions::default();
     let mut reader = ArgReader::new(args);
@@ -664,6 +704,9 @@ mod tests {
         );
         assert_eq!(dispatch(&["slim".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["hot-audit".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["cache-audit".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["false-sharing".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["cache-audit".to_owned(), "--bogus".to_owned()]), 2);
         assert_eq!(dispatch(&["forge".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["hot-audit".to_owned(), "--bogus".to_owned()]), 2);
         assert_eq!(dispatch(&["forge".to_owned(), "--bogus".to_owned()]), 2);

@@ -1159,3 +1159,48 @@ fn autotune_json_runs_trials_and_reports_winner() {
         assert!(out.contains(needle), "missing {needle} in {out}");
     }
 }
+
+#[test]
+fn cache_audit_reports_naive_fixture_and_passes_padded_fixture() {
+    let naive = Project::new("cache-audit-naive");
+    naive.write(
+        "src/lib.rs",
+        "use std::sync::atomic::{AtomicU64, AtomicUsize};\n\npub struct Counters {\n    pub hits: AtomicU64,\n    pub misses: AtomicUsize,\n}\n",
+    );
+    let out = naive.run(&["cache-audit", "--path", ".", "--json"]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert_valid_json(&json);
+    assert!(json.contains("\"schema\":\"bloodrust-cache-audit/v1\""), "{json}");
+    assert!(json.contains("\"struct\":\"Counters\""), "{json}");
+    assert!(json.contains("\"fields\":[\"hits\",\"misses\"]"), "{json}");
+    assert!(json.contains("\"verdict\":\"fail\""), "{json}");
+    assert!(json.contains("src/lib.rs"), "{json}");
+    let strict = naive.run(&["cache-audit", "--path", ".", "--strict"]);
+    assert_code(&strict, 1);
+    let text = stdout(&strict);
+    assert!(text.contains("FAIL src/lib.rs:3 struct Counters"), "{text}");
+    assert!(text.contains("verdict: fail (1 findings)"), "{text}");
+
+    let padded = Project::new("cache-audit-padded");
+    padded.write(
+        "src/lib.rs",
+        "use std::sync::atomic::{AtomicU64, AtomicUsize};\nuse bloodrust::CachePadded;\n\npub struct Counters {\n    pub hits: CachePadded<AtomicU64>,\n    pub misses: CachePadded<AtomicUsize>,\n}\n",
+    );
+    let out = padded.run(&["cache-audit", "--path", ".", "--strict", "--json"]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert_valid_json(&json);
+    assert!(json.contains("\"findings\":[]"), "{json}");
+    assert!(json.contains("\"verdict\":\"pass\""), "{json}");
+    let alias = padded.run(&["false-sharing", "--path", "."]);
+    assert_code(&alias, 0);
+    assert!(
+        stdout(&alias).contains("verdict: pass (0 findings)"),
+        "{}",
+        stdout(&alias)
+    );
+    let help = padded.run(&["cache-audit", "--help"]);
+    assert_code(&help, 0);
+    assert!(stdout(&help).contains("cache-audit"));
+}

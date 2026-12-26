@@ -10,6 +10,9 @@
 //!   that reports the failing seed and input.
 //! - [`state_machine`]: native state-machine property runner with deterministic
 //!   seed replay.
+//! - [`spsc`]: cache-line-padded lock-free SPSC ring and `CachePadded<T>`.
+//! - [`mem`]: page-aligned buffers and an opt-in Linux hugepage hint.
+//! - [`uring`]: minimal Linux io_uring helper with SQPOLL and fixed buffers.
 //! - [`blood_ffi`]: batched C-ABI bridge and `build.rs` helper for statically
 //!   linked Blood kernels.
 //!
@@ -23,22 +26,29 @@ pub mod arena;
 pub mod blood_ffi;
 pub mod bytes;
 mod macros;
+pub mod mem;
 pub mod oracle;
+pub mod spsc;
 pub mod state_machine;
+pub mod uring;
 
 #[doc(hidden)]
 pub use macros::__verified_unsafe_check;
 
 pub use arena::BumpArena;
 pub use bytes::{hex_decode_into, hex_encode_into, u64_le, u64_le_at, u64_le_unchecked, HexError, StackBuf};
+pub use mem::{AlignedBuffer, MemError, HUGEPAGE_SIZE};
 pub use oracle::{assert_oracle_parity, fuzz_against_oracle, SeededRng};
+pub use spsc::{CachePadded, Consumer, Producer, SpscRing};
 pub use state_machine::{run_state_machine, StateMachine, StateMachineFailure};
 
 /// Common imports for downstream users.
 pub mod prelude {
     pub use crate::arena::BumpArena;
     pub use crate::bytes::{hex_decode_into, hex_encode_into, u64_le, u64_le_at, u64_le_unchecked, HexError, StackBuf};
+    pub use crate::mem::{AlignedBuffer, MemError, HUGEPAGE_SIZE};
     pub use crate::oracle::{assert_oracle_parity, fuzz_against_oracle, SeededRng};
+    pub use crate::spsc::{CachePadded, Consumer, Producer, SpscRing};
     pub use crate::state_machine::{run_state_machine, StateMachine, StateMachineFailure};
     pub use crate::verified_unsafe;
 }
