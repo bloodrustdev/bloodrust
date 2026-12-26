@@ -632,3 +632,165 @@ fn compile_audit_alias_matches_slim() {
     assert_eq!(alias_json, stdout(&slim));
     assert!(alias_json.contains("\"schema\":\"bloodrust-slim/v1\""), "{alias_json}");
 }
+
+fn has_disassembler() -> bool {
+    let names = ["llvm-objdump", "objdump"];
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            for name in names {
+                if dir.join(name).is_file() {
+                    return true;
+                }
+            }
+        }
+    }
+    if let Ok(entries) = fs::read_dir("/usr/lib") {
+        for entry in entries.flatten() {
+            let dir_name = entry.file_name().to_string_lossy().into_owned();
+            if dir_name.starts_with("llvm-") {
+                for name in names {
+                    if entry.path().join("bin").join(name).is_file() {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+const HOT_KERNELS: &str = r#"
+#[inline(never)]
+pub fn bloodrust_hot_naive(data: &[u32], indices: &[usize]) -> u64 {
+    let mut sum = 0u64;
+    for &index in indices {
+        sum = sum.wrapping_add(data[index] as u64);
+    }
+    sum
+}
+
+#[inline(never)]
+pub fn bloodrust_hot_unchecked(data: &[u32], indices: &[usize]) -> u64 {
+    let ptr = data.as_ptr();
+    let len = data.len();
+    let mut sum = 0u64;
+    if indices.iter().all(|&index| index < len) {
+        for &index in indices {
+            let value = unsafe { *ptr.add(index) };
+            sum = sum.wrapping_add(value as u64);
+        }
+    }
+    sum
+}
+
+fn main() {
+    let data = [1u32, 2, 3, 4, 5, 6, 7, 8];
+    let indices = [0usize, 2, 4, 7];
+    let a = std::hint::black_box(bloodrust_hot_naive(&data, &indices));
+    let b = std::hint::black_box(bloodrust_hot_unchecked(&data, &indices));
+    println!("{a} {b}");
+}
+"#;
+
+#[test]
+fn hot_audit_runs_on_real_compiled_kernels() {
+    if !has_disassembler() {
+        eprintln!("skipping hot-audit integration test: no disassembler found");
+        return;
+    }
+    let project = Project::new("hot-audit");
+    project.write("Cargo.toml", MANIFEST).write("src/main.rs", HOT_KERNELS);
+
+    let out = project.run(&["hot-audit", "--path", ".", "--bin", "fixture", "--json"]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert_valid_json(&json);
+    assert!(json.contains("\"schema\":\"bloodrust-hot-audit/v1\""), "{json}");
+    assert!(json.contains("bloodrust_hot_naive"), "{json}");
+    assert!(json.contains("\"panic_calls\":"), "{json}");
+    assert!(json.contains("core::panicking::panic_bounds_check"), "{json}");
+    assert!(json.contains("main.rs:"), "{json}");
+    assert!(json.contains("\"line_info\":true"), "{json}");
+    assert!(json.contains("\"tool\":{"), "{json}");
+
+    let passing = project.run(&[
+        "hot-audit",
+        "--path",
+        ".",
+        "--bin",
+        "fixture",
+        "--symbol",
+        "bloodrust_hot_unchecked",
+        "--strict",
+    ]);
+    assert_code(&passing, 0);
+    assert!(stdout(&passing).contains("PASS"), "{}", stdout(&passing));
+
+    let failing = project.run(&[
+        "hot-audit",
+        "--path",
+        ".",
+        "--bin",
+        "fixture",
+        "--symbol",
+        "bloodrust_hot_naive",
+        "--strict",
+    ]);
+    assert_code(&failing, 1);
+    let text = stdout(&failing);
+    assert!(text.contains("FAIL"), "{text}");
+    assert!(text.contains("panic_bounds_check"), "{text}");
+}
+
+#[test]
+fn forge_dry_run_prints_plan_without_building() {
+    let project = Project::new("forge-dry");
+    project
+        .write("Cargo.toml", MANIFEST)
+        .write("src/main.rs", "fn main() { println!(\"ok\"); }\n");
+
+    let out = project.run(&["forge", "--path", ".", "--bin", "fixture", "--runs", "3", "--dry-run"]);
+    assert_code(&out, 0);
+    let text = stdout(&out);
+    for needle in [
+        "forge plan (dry-run)",
+        "toolchain:",
+        "llvm-profdata:",
+        "-Cprofile-generate=",
+        "-Cprofile-use=",
+        "-Ctarget-cpu=native",
+        "CARGO_PROFILE_RELEASE_LTO=fat",
+        "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1",
+        "bolt:",
+    ] {
+        assert!(text.contains(needle), "missing {needle} in {text}");
+    }
+    assert!(!project.0.join("target").exists(), "dry-run must not create target/");
+
+    let json_out = project.run(&[
+        "forge",
+        "--path",
+        ".",
+        "--bin",
+        "fixture",
+        "--runs",
+        "3",
+        "--dry-run",
+        "--json",
+    ]);
+    assert_code(&json_out, 0);
+    let json = stdout(&json_out);
+    assert_valid_json(&json);
+    for needle in [
+        "\"schema\":\"bloodrust-forge-plan/v1\"",
+        "\"dry_run\":true",
+        "\"profdata_missing\":",
+        "\"llvm_profdata\":",
+        "\"steps\":[",
+    ] {
+        assert!(json.contains(needle), "missing {needle} in {json}");
+    }
+
+    let missing_target = project.run(&["forge", "--path", ".", "--dry-run"]);
+    assert_code(&missing_target, 2);
+}

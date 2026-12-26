@@ -8,7 +8,7 @@ subcommand that enforces budgets, a GitHub Action and an AI agent plugin.
 | Part | What it does |
 | --- | --- |
 | `crates/bloodrust` | `BumpArena`, zero-copy byte helpers, `verified_unsafe!`, differential oracle and state-machine runners, `blood_ffi` bridge |
-| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit`, `bench` and `slim` (alias `compile-audit`), with JSON and Markdown proof output |
+| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit`, `bench`, `slim` (alias `compile-audit`), `hot-audit` and `forge`, with JSON and proof output |
 | `examples/evm-log-hybrid` | ERC-20 `Transfer` decoder in Rust and Blood with a differential oracle |
 | `action/` | `bloodrust-gate` composite GitHub Action |
 | `plugin/` | `/bloodrust` skill, `verify.md` template and pre-PR hook |
@@ -24,6 +24,8 @@ cargo bloodrust audit --strict
 cargo bloodrust bench                   # writes bloodrust-proof.json and bloodrust-proof.md
 cargo bloodrust bench --ci-cost         # adds the 4 CI-cost rows: target/ MB, cold release, dev and release rebuilds
 cargo bloodrust slim --json             # compile-time and target/ disk diagnosis for agents
+cargo bloodrust hot-audit --example kernel --symbol bloodrust_hot_   # panic/alloc/spill audit of machine code
+cargo bloodrust forge --example bench   # PGO + Fat LTO + native CPU (+ BOLT) receipts
 ```
 
 A check with no configured command is reported as SKIP, not as a failure, so
@@ -175,6 +177,138 @@ Each command cleans and rebuilds `target/` on its own, so the rows differ
 slightly. The host was shared with other builds during this run, so the
 timing rows vary between runs. Treat these as one machine's sample, not a
 guarantee.
+
+## Machine-code hot audit
+
+`cargo bloodrust hot-audit` disassembles hot symbols from a compiled release
+artifact and reports what an agent needs to fix: bounds-check and panic calls,
+heap allocation calls, large stack frames and heavy stack spilling, each with a
+source file:line when debug line tables are present. With no `--artifact` it
+builds the chosen target in release with `RUSTFLAGS="-C debuginfo=line-tables-only
+-C relocation-model=static"` under `target/hot-audit`, so the audit does not
+disturb the normal release target.
+
+```sh
+cargo bloodrust hot-audit --package bloodrust --example hot_kernel --json
+cargo bloodrust hot-audit --package bloodrust --example hot_kernel --symbol bloodrust_hot_sum_unchecked --strict
+cargo bloodrust hot-audit --artifact target/release/my-app --symbol my_kernel --spill-threshold 12
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--bin NAME`, `--example NAME`, `--lib`, `--package NAME` | Target to build with cargo when no artifact is given |
+| `--artifact PATH` | Disassemble an existing binary or rlib without building |
+| `--path DIR` | Workspace directory (default: `.`) |
+| `--symbol PATTERN` | Repeatable and/or comma-separated substring match on demangled symbol names; without it, exported `#[no_mangle]` symbols and names containing `bloodrust_hot_` are audited |
+| `--spill-threshold N` | Allowed stack loads/stores before a spill finding (default: 8); frames over 256 bytes are always flagged |
+| `--json` | Emit one compact `bloodrust-hot-audit/v1` JSON object on stdout |
+| `--strict` | Exit non-zero when any finding is a violation (without it, findings still print and the exit code is 0 unless the audit failed) |
+
+Detection rules: calls (direct or tail jumps) to `panic_bounds_check`,
+`core::panicking::*`, `slice_end_index_len_fail`, `unwrap_failed` and similar
+panic helpers; calls to `__rust_alloc`, `__rust_alloc_zeroed`, `__rust_realloc`,
+`alloc::alloc::*`, `malloc`, `calloc` and `realloc`; `sub rsp, N` frames over
+256 bytes; and stack load/store counts over the threshold. Indirect GOT calls
+are resolved through the relocation table, so cargo's default PIE binaries work
+too. When line tables are absent the JSON sets `"line_info": false` and each
+`source` is null; it never invents a location.
+
+Disassembly uses `llvm-objdump` (searched on `PATH`, then
+`/usr/lib/llvm-*/bin/`, then installed rustup sysroots), falling back to GNU
+`objdump`; `addr2line` is used for missing lines when present. If neither
+disassembler is found the command exits non-zero and lists every directory it
+searched. Every rustup probe runs with `RUSTUP_AUTO_INSTALL=0`.
+
+The example `crates/bloodrust/examples/hot_kernel/` has a naive bounds-checked
+sum alongside a `verified_unsafe!` unchecked sum; `crates/bloodrust/tests/hot_kernel_oracle.rs`
+checks both against the same reference oracle with `fuzz_against_oracle`.
+
+Receipts measured on 2026-12-26 on pepe-thinkpad (Intel i9-13980HX, Linux
+6.12.94 x86-64), using `/usr/lib/llvm-18/bin/llvm-objdump` (LLVM 18.1.8) and
+debug line tables:
+
+```sh
+cargo bloodrust hot-audit --package bloodrust --example hot_kernel --symbol bloodrust_hot_sum_naive
+# verdict: fail (8 violations); 8 calls to core::panicking::panic_bounds_check at
+# crates/bloodrust/examples/hot_kernel/kernels.rs:16; 0 alloc, 0 spills, frame 0 B; exit 0
+
+cargo bloodrust hot-audit --package bloodrust --example hot_kernel --symbol bloodrust_hot_sum_unchecked --strict
+# symbol hot_kernel::kernels::bloodrust_hot_sum_unchecked at 0x211730: PASS
+# (0 panic, 0 alloc, 0 spills, frame 0 B); verdict: pass (0 violations); exit 0
+
+cargo bloodrust hot-audit --package bloodrust --example hot_kernel --symbol bloodrust_hot_sum_naive --strict
+# verdict: fail (8 violations); exit 1
+```
+
+Compact JSON for the passing kernel:
+
+```json
+{"schema":"bloodrust-hot-audit/v1","artifact":"/home/grokbot/workspace/bloodrust-v020/./target/hot-audit/release/examples/hot_kernel","tool":{"name":"llvm-objdump","path":"/usr/lib/llvm-18/bin/llvm-objdump"},"spill_threshold":8,"line_info":true,"symbols":[{"name":"hot_kernel::kernels::bloodrust_hot_sum_unchecked","address":"0x211730","instructions":35,"stack_frame_bytes":null,"spills":0,"panic_calls":0,"alloc_calls":0,"line_info":true,"verdict":"pass","findings":[]}],"violations":0,"verdict":"pass"}
+```
+
+## Forge: PGO, Fat LTO, native CPU and optional BOLT
+
+`cargo bloodrust forge` runs a one-command optimization pipeline and prints an
+honest before/after receipt:
+
+1. Build the baseline release artifact and time the workload.
+2. Build an instrumented artifact with `-Cprofile-generate=<dir>`, run the
+   workload to collect `.profraw`, and merge with `llvm-profdata merge`.
+3. Rebuild with `-Cprofile-use=<merged.profdata> -Ctarget-cpu=native` plus Fat
+   LTO and one codegen unit (passed as `CARGO_PROFILE_RELEASE_LTO=fat` and
+   `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` because cargo rejects `-Clto` in
+   `RUSTFLAGS` for rlib crates), then time it.
+4. If `llvm-bolt` is installed and `perf` hardware counters work, run BOLT with
+   `--reorder-blocks=ext-tsp --reorder-functions=hfsort` and time that binary.
+   Otherwise the stage is reported as skipped with its reason and has no timing
+   or size numbers.
+
+```sh
+cargo bloodrust forge --package bloodrust --example forge_bench --runs 5
+cargo bloodrust forge --package bloodrust --example forge_bench --dry-run
+cargo bloodrust forge --bin my-app --workload './target/release/my-app --bench' --json
+cargo bloodrust forge --example bench --workload '{bin} --quick' --runs 7
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--bin NAME`, `--example NAME`, `--package NAME` | Cargo target to optimize |
+| `--workload CMD` | Workload shell command; `{bin}` becomes the current stage binary and `BLOODRUST_FORGE_BIN` is also set (default: run `$BLOODRUST_FORGE_BIN`) |
+| `--runs N` | Timed runs per stage, median reported (default: 5) |
+| `--path DIR` | Workspace directory (default: `.`) |
+| `--json` | Emit one compact `bloodrust-forge/v1` receipt on stdout |
+| `--dry-run` | Print detected tool paths and planned commands without building; still prints when `llvm-profdata` is missing |
+| `--keep-temp` | Keep the per-stage `target/bloodrust-forge-*` directories instead of removing them |
+
+Each stage builds into its own target directory under
+`target/bloodrust-forge-<pid>/`; only that directory is removed afterwards.
+Tool discovery searches `PATH`, `/usr/lib/llvm-*/bin/` and installed rustup
+sysroots, reports the resolved paths, and runs every rustup probe with
+`RUSTUP_AUTO_INSTALL=0`. `llvm-profdata` uses the newest LLVM version found. If
+the default rustc emits a raw profile newer than the available `llvm-profdata`,
+forge selects the newest installed toolchain with a matching LLVM major version
+and records it in the receipt; if no compatible toolchain exists the merge
+fails clearly. A missing `llvm-profdata` fails a real run before building.
+
+Receipt measured on 2026-12-26 on pepe-thinkpad (Linux 6.12.94 x86-64), with
+the built-in `forge_bench` example and `--runs 5` on a shared host, so timings
+vary run to run. Tools: `llvm-profdata` from the
+1.95.0 rustup sysroot (LLVM 22.1.2), `llvm-bolt` not installed, `perf` at
+`/usr/bin/perf` unusable (`kernel.perf_event_paranoid = 3`). Default rustc
+1.100.0 (LLVM 23) emits raw profile version 11 that LLVM 22 cannot merge, so
+forge selected installed toolchain `1.98.1` (rustc 1.98.1, LLVM 22.1.8):
+
+| Stage | Median ms (5 runs) | Speedup | Binary bytes |
+| --- | --- | --- | --- |
+| baseline | 53.219 | n/a | 478136 |
+| PGO + Fat LTO + native | 50.039 | 1.064x | 375424 |
+| PGO + BOLT | skipped (llvm-bolt not installed) | n/a | n/a |
+
+The PGO build secs in this receipt were 0.160 (baseline) and 2.633 (PGO).
+A second run on the same machine gave baseline 57.488 ms, PGO 50.060 ms
+(1.148x) and the same binary sizes, which shows the timing noise on the shared
+host. The binary shrank by 102712 bytes in both runs. BOLT was not measured
+because `llvm-bolt` is not installed.
 
 ## Agent plugin
 

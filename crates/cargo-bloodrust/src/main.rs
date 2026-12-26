@@ -7,10 +7,13 @@ mod bench;
 mod ci_cost;
 mod config;
 mod exec;
+mod forge;
+mod hot_audit;
 mod init;
 mod json;
 mod slim;
 mod toml;
+mod tool;
 mod util;
 mod vsblood;
 
@@ -31,6 +34,8 @@ COMMANDS:
     bench    Measure build, artifacts, benchmark, oracle and CI cost; write proof files
     audit    Static and build audit for unsafe, allocations, config and deps
     slim     Compile-time and target/ disk hill-climber (alias: compile-audit)
+    hot-audit Disassemble hot kernels; report bounds-check panics, allocations and spills
+    forge    PGO + Fat LTO + native CPU + BOLT pipeline with before/after receipts
 
 OPTIONS:
     -h, --help       Show this help
@@ -117,6 +122,57 @@ Options:
     --preset NAME    Dev loop preset: cranelift-dev or dev-fast
 ";
 
+const HOT_AUDIT_HELP: &str = "\
+cargo bloodrust hot-audit [TARGET] [options]
+
+Disassembles hot symbols from a release artifact (built with debug line tables
+when no --artifact is given) using llvm-objdump, falling back to GNU objdump and
+addr2line. Reports bounds-check and panic calls, heap allocation calls, large
+stack frames and stack spills, with source file:line when line tables exist.
+Without --symbol, selects exported #[no_mangle] symbols and names containing
+bloodrust_hot_.
+
+Target (or --artifact PATH, which skips the build):
+    --bin NAME          Binary target
+    --example NAME      Example target
+    --lib               Library target (rlib)
+    --package NAME      Package to build
+
+Options:
+    --path DIR          Workspace directory (default: .)
+    --artifact PATH     Existing binary/rlib to audit without building
+    --symbol PATTERN    Repeatable and/or comma-separated substring match
+                        on demangled symbol names
+    --spill-threshold N Stack load/store count that triggers a spill finding
+                        (default: 8)
+    --json              Emit one compact JSON object on stdout
+    --strict            Exit non-zero when any finding is a violation
+";
+
+const FORGE_HELP: &str = "\
+cargo bloodrust forge --bin NAME | --example NAME [options]
+
+One-command PGO + Fat LTO + native CPU (+ optional BOLT) pipeline. Builds a
+baseline release artifact, an instrumented artifact with -Cprofile-generate,
+merges .profraw with llvm-profdata, rebuilds with -Cprofile-use plus Fat LTO,
+native CPU and one codegen unit, and runs BOLT when llvm-bolt and perf work.
+Prints the baseline, PGO and PGO+BOLT timings (median of --runs runs) and
+binary sizes. A skipped stage has no timing and says why.
+
+Options:
+    --bin NAME          Binary target to optimize
+    --example NAME      Example target to optimize and run as the workload
+    --package NAME      Package to build
+    --workload CMD      Custom workload shell command; {bin} is replaced by the
+                        stage binary and BLOODRUST_FORGE_BIN is also set
+                        (default: run $BLOODRUST_FORGE_BIN)
+    --runs N            Timed runs per stage (default: 5)
+    --path DIR          Workspace directory (default: .)
+    --json              Emit one compact JSON receipt on stdout
+    --dry-run           Print detected tool paths and planned commands only
+    --keep-temp         Keep the per-stage target dirs under target/bloodrust-forge-*
+";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = dispatch(&args);
@@ -142,6 +198,8 @@ fn dispatch(args: &[String]) -> i32 {
                     "bench" => print!("{BENCH_HELP}"),
                     "audit" => print!("{AUDIT_HELP}"),
                     "slim" | "compile-audit" => print!("{SLIM_HELP}"),
+                    "hot-audit" => print!("{HOT_AUDIT_HELP}"),
+                    "forge" => print!("{FORGE_HELP}"),
                     _ => print!("{HELP}"),
                 }
             } else {
@@ -157,6 +215,8 @@ fn dispatch(args: &[String]) -> i32 {
         "bench" => run_bench(rest),
         "audit" => run_audit(rest),
         "slim" | "compile-audit" => run_slim(rest),
+        "hot-audit" => run_hot_audit(rest),
+        "forge" => run_forge(rest),
         other => {
             eprintln!("error: unknown command `{other}`");
             eprintln!("Run `cargo bloodrust --help` for usage.");
@@ -321,6 +381,109 @@ fn run_slim(args: &[String]) -> i32 {
     slim::run(&opts)
 }
 
+fn run_hot_audit(args: &[String]) -> i32 {
+    let mut opts = hot_audit::HotAuditOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{HOT_AUDIT_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, HOT_AUDIT_HELP),
+            },
+            "--bin" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.bin = Some(value),
+                Err(err) => return usage_error(&err, HOT_AUDIT_HELP),
+            },
+            "--example" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.example = Some(value),
+                Err(err) => return usage_error(&err, HOT_AUDIT_HELP),
+            },
+            "--package" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.package = Some(value),
+                Err(err) => return usage_error(&err, HOT_AUDIT_HELP),
+            },
+            "--lib" => opts.lib = true,
+            "--artifact" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.artifact = Some(PathBuf::from(value)),
+                Err(err) => return usage_error(&err, HOT_AUDIT_HELP),
+            },
+            "--symbol" => match reader.value_for(flag, inline) {
+                Ok(value) => {
+                    for part in value.split(',') {
+                        let part = part.trim();
+                        if !part.is_empty() {
+                            opts.symbols.push(part.to_owned());
+                        }
+                    }
+                }
+                Err(err) => return usage_error(&err, HOT_AUDIT_HELP),
+            },
+            "--json" => opts.json = true,
+            "--strict" => opts.strict = true,
+            "--spill-threshold" => match reader.value_for(flag, inline) {
+                Ok(value) => match value.parse::<usize>() {
+                    Ok(threshold) => opts.spill_threshold = threshold,
+                    Err(_) => return usage_error("`--spill-threshold` must be a non-negative integer", HOT_AUDIT_HELP),
+                },
+                Err(err) => return usage_error(&err, HOT_AUDIT_HELP),
+            },
+            other => return usage_error(&format!("unknown option `{other}`"), HOT_AUDIT_HELP),
+        }
+    }
+    hot_audit::run(&opts)
+}
+
+fn run_forge(args: &[String]) -> i32 {
+    let mut opts = forge::ForgeOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{FORGE_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, FORGE_HELP),
+            },
+            "--bin" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.bin = Some(value),
+                Err(err) => return usage_error(&err, FORGE_HELP),
+            },
+            "--example" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.example = Some(value),
+                Err(err) => return usage_error(&err, FORGE_HELP),
+            },
+            "--package" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.package = Some(value),
+                Err(err) => return usage_error(&err, FORGE_HELP),
+            },
+            "--workload" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.workload = Some(value),
+                Err(err) => return usage_error(&err, FORGE_HELP),
+            },
+            "--runs" => match reader.value_for(flag, inline) {
+                Ok(value) => match value.parse::<usize>() {
+                    Ok(runs) if runs >= 1 => opts.runs = runs,
+                    _ => return usage_error("`--runs` must be a positive integer", FORGE_HELP),
+                },
+                Err(err) => return usage_error(&err, FORGE_HELP),
+            },
+            "--json" => opts.json = true,
+            "--dry-run" => opts.dry_run = true,
+            "--keep-temp" => opts.keep_temp = true,
+            other => return usage_error(&format!("unknown option `{other}`"), FORGE_HELP),
+        }
+    }
+    forge::run(&opts)
+}
+
 fn usage_error(message: &str, help: &str) -> i32 {
     eprintln!("error: {message}");
     eprintln!();
@@ -373,6 +536,11 @@ mod tests {
             2
         );
         assert_eq!(dispatch(&["slim".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["hot-audit".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["forge".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["hot-audit".to_owned(), "--bogus".to_owned()]), 2);
+        assert_eq!(dispatch(&["forge".to_owned(), "--bogus".to_owned()]), 2);
+        assert_eq!(dispatch(&["forge".to_owned(), "--runs".to_owned(), "0".to_owned()]), 2);
         assert_eq!(dispatch(&["compile-audit".to_owned(), "--help".to_owned()]), 0);
     }
 }
