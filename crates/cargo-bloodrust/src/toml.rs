@@ -124,7 +124,7 @@ pub fn parse(source: &str) -> Result<Table, TomlError> {
     parser.parse_document()
 }
 
-impl<'a> Parser<'a> {
+impl Parser<'_> {
     fn err<T>(&self, message: &str) -> Result<T, TomlError> {
         Err(TomlError {
             line: self.line,

@@ -13,7 +13,9 @@ mod forge;
 mod hot_audit;
 mod init;
 mod json;
+mod query;
 mod recheck;
+mod skill;
 mod slim;
 mod toml;
 mod tool;
@@ -42,6 +44,8 @@ COMMANDS:
     forge    PGO + Fat LTO + native CPU + BOLT pipeline with before/after receipts
     recheck  Git-diff-scoped surgical test and oracle runner
     autotune Measured hill-climber over kernel knobs gated on differential oracle parity
+    query    Fast AST workspace inspection for coding agents (symbols, impls, callers, unsafe, deps)
+    skill    Install the official bloodrust agent skill (alias: init-skill)
 
 OPTIONS:
     -h, --help       Show this help
@@ -213,6 +217,20 @@ Options:
     --split-dir DIR    With --split-template, write the template files under DIR
 ";
 
+const QUERY_HELP: &str = query::QUERY_HELP;
+
+const SKILL_HELP: &str = "\
+cargo bloodrust skill | init-skill [--dir PATH] [--dry-run] [--snippet]
+
+Installs skills/bloodrust/SKILL.md into .claude/skills/bloodrust/SKILL.md by default
+and prints a short AGENTS.md / CLAUDE.md snippet.
+
+Options:
+    --dir PATH       Target directory (default: .claude/skills/bloodrust)
+    --dry-run        Print planned install path and snippet without writing
+    --snippet        Print only the AGENTS.md / CLAUDE.md snippet
+";
+
 const AUTOTUNE_HELP: &str = "\
 cargo bloodrust autotune [options]
 
@@ -262,6 +280,8 @@ fn dispatch(args: &[String]) -> i32 {
                     "forge" => print!("{FORGE_HELP}"),
                     "recheck" => print!("{RECHECK_HELP}"),
                     "autotune" => print!("{AUTOTUNE_HELP}"),
+                    "query" => print!("{QUERY_HELP}"),
+                    "skill" | "init-skill" => print!("{SKILL_HELP}"),
                     _ => print!("{HELP}"),
                 }
             } else {
@@ -282,6 +302,8 @@ fn dispatch(args: &[String]) -> i32 {
         "forge" => run_forge(rest),
         "recheck" => run_recheck(rest),
         "autotune" => run_autotune(rest),
+        "query" => query::run_query(rest),
+        "skill" | "init-skill" => run_skill(rest),
         other => {
             eprintln!("error: unknown command `{other}`");
             eprintln!("Run `cargo bloodrust --help` for usage.");
@@ -617,6 +639,28 @@ fn run_recheck(args: &[String]) -> i32 {
     recheck::run(&opts)
 }
 
+fn run_skill(args: &[String]) -> i32 {
+    let mut opts = skill::SkillOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{SKILL_HELP}");
+                return 0;
+            }
+            "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.dir = PathBuf::from(value),
+                Err(err) => return usage_error(&err, SKILL_HELP),
+            },
+            "--dry-run" => opts.dry_run = true,
+            "--snippet" => opts.snippet_only = true,
+            other => return usage_error(&format!("unknown option `{other}`"), SKILL_HELP),
+        }
+    }
+    skill::run(&opts)
+}
+
 fn run_autotune(args: &[String]) -> i32 {
     let mut opts = autotune::AutotuneOptions::default();
     let mut reader = ArgReader::new(args);
@@ -732,5 +776,9 @@ mod tests {
             dispatch(&["autotune".to_owned(), "--knobs".to_owned(), "bad".to_owned()]),
             2
         );
+        assert_eq!(dispatch(&["query".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["query".to_owned(), "deps".to_owned(), "--json".to_owned()]), 0);
+        assert_eq!(dispatch(&["skill".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["query".to_owned(), "nope".to_owned()]), 2);
     }
 }

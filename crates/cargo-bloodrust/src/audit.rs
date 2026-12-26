@@ -346,7 +346,7 @@ fn is_ident(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
 
-fn line_of(bytes: &[u8], offset: usize) -> usize {
+pub(crate) fn line_of(bytes: &[u8], offset: usize) -> usize {
     let mut line = 1usize;
     for b in &bytes[..offset.min(bytes.len())] {
         if *b == b'\n' {

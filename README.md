@@ -9,7 +9,8 @@ subcommand that enforces budgets, a GitHub Action and an AI agent plugin.
 | --- | --- |
 | `crates/bloodrust` | `BumpArena`, zero-copy byte helpers, `verified_unsafe!`, differential oracle and state-machine runners, `blood_ffi` bridge, `spsc` ring, aligned/hugepage memory and `uring` helper |
 | `crates/bloodrust-jit` | Runtime x86_64 predicate JIT for columnar and EVM log filters with a reference interpreter fallback |
-| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit`, `bench`, `slim` (alias `compile-audit`), `hot-audit`, `cache-audit` (alias `false-sharing`), `forge`, `recheck` and `autotune`, with JSON and proof output |
+| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit`, `bench`, `slim` (alias `compile-audit`), `hot-audit`, `cache-audit` (alias `false-sharing`), `forge`, `recheck`, `autotune`, `query` and `init-skill`, with JSON and proof output |
+| `skills/bloodrust/` | Official agent skill (`SKILL.md`) for query, recheck, audit and proof-gate loops |
 | `examples/evm-log-hybrid` | ERC-20 `Transfer` decoder in Rust and Blood with a differential oracle |
 | `action/` | `bloodrust-gate` composite GitHub Action |
 | `plugin/` | `/bloodrust` skill, `verify.md` template and pre-PR hook |
@@ -43,6 +44,8 @@ cargo bloodrust forge --example bench   # PGO + Fat LTO + native CPU (+ BOLT) re
 cargo bloodrust recheck --dry-run       # git-diff-scoped surgical tests and oracle tests
 cargo bloodrust recheck                 # run only the impacted crates, filters and oracles
 cargo bloodrust autotune                # oracle-gated hill-climber over demo kernel knobs
+cargo bloodrust query symbols --filter run --json   # fast symbol index for agents
+cargo bloodrust init-skill              # install skills/bloodrust into .claude/skills/bloodrust/
 ```
 
 A check with no configured command is reported as SKIP, not as a failure, so
@@ -326,6 +329,34 @@ A second run on the same machine gave baseline 57.488 ms, PGO 50.060 ms
 (1.148x) and the same binary sizes, which shows the timing noise on the shared
 host. The binary shrank by 102712 bytes in both runs. BOLT was not measured
 because `llvm-bolt` is not installed.
+
+## Agent query and skill pack
+
+`cargo bloodrust query` is a syn-backed, build-free workspace inspector for
+coding agents. Subcommands return compact one-liners by default and
+`bloodrust-query/v1` JSON with `--json`:
+
+| Subcommand | Purpose |
+| --- | --- |
+| `query symbols [--crate NAME] [--kind KIND] [--pub-only] [--filter SUBSTR]` | Symbols with file, line, visibility, kind and signature |
+| `query impls <TypeOrTrait>` | `impl` blocks with methods and locations |
+| `query unsafe` | `unsafe` blocks, `unsafe fn`/`trait`/`impl`, `extern` FFI and `// SAFETY:` presence |
+| `query callers <symbol>` | Reference sites with enclosing function |
+| `query deps [--crate NAME]` | Workspace dependency edges and external dep key count |
+
+Install the official skill with `cargo bloodrust init-skill` (alias `skill`).
+It writes `skills/bloodrust/SKILL.md` from the repo into
+`.claude/skills/bloodrust/SKILL.md` and prints a short `AGENTS.md` snippet.
+The same file lives at `skills/bloodrust/SKILL.md` for Cursor, Claude Code,
+Codex and OpenCode.
+
+Example:
+
+```sh
+cargo bloodrust query symbols --filter dispatch --json
+cargo bloodrust query deps --json
+cargo bloodrust init-skill --dry-run
+```
 
 ## Diff-scoped rechecks
 

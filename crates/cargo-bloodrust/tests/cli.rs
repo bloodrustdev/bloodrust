@@ -1204,3 +1204,48 @@ fn cache_audit_reports_naive_fixture_and_passes_padded_fixture() {
     assert_code(&help, 0);
     assert!(stdout(&help).contains("cache-audit"));
 }
+
+#[test]
+fn query_fixture_workspace_text_and_json() {
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/query_workspace");
+    let symbols = run_in(&fixture, &["query", "symbols", "--filter", "Alpha", "--json"]);
+    assert_code(&symbols, 0);
+    let sym_json = stdout(&symbols);
+    assert_valid_json(&sym_json);
+    assert!(sym_json.contains("\"schema\":\"bloodrust-query/v1\""), "{sym_json}");
+    assert!(sym_json.contains("\"cmd\":\"symbols\""), "{sym_json}");
+    assert!(sym_json.contains("Alpha"), "{sym_json}");
+
+    let symbols_text = run_in(&fixture, &["query", "symbols", "--filter", "Alpha"]);
+    assert_code(&symbols_text, 0);
+    assert!(stdout(&symbols_text).contains("struct Alpha"));
+
+    let impls = run_in(&fixture, &["query", "impls", "Alpha", "--json"]);
+    assert_code(&impls, 0);
+    assert!(stdout(&impls).contains("\"impls\""));
+
+    let callers = run_in(&fixture, &["query", "callers", "Alpha", "--json"]);
+    assert_code(&callers, 0);
+    assert!(stdout(&callers).contains("\"refs\""));
+
+    let deps = run_in(&fixture, &["query", "deps", "--json"]);
+    assert_code(&deps, 0);
+    let deps_json = stdout(&deps);
+    assert!(deps_json.contains("\"edges\""), "{deps_json}");
+
+    let unsafe_json = run_in(&fixture, &["query", "unsafe", "--json"]);
+    assert_code(&unsafe_json, 0);
+    assert!(stdout(&unsafe_json).contains("unsafe_fn"));
+}
+
+#[test]
+fn init_skill_installs_skill_md() {
+    let project = Project::new("skill");
+    let out = project.run(&["init-skill", "--dir", ".skills/bloodrust"]);
+    assert_code(&out, 0);
+    let skill = project.read(".skills/bloodrust/SKILL.md");
+    assert!(skill.contains("bloodrust agent workflows"));
+    let snippet = project.run(&["skill", "--snippet"]);
+    assert_code(&snippet, 0);
+    assert!(stdout(&snippet).contains("cargo bloodrust query"));
+}
