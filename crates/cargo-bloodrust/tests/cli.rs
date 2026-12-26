@@ -618,7 +618,16 @@ fn slim_apply_dry_run_apply_twice_and_cranelift_preset() {
 
 #[test]
 fn compile_audit_alias_matches_slim() {
-    let project = Project::new("slim-alias");
+    // Keep this project out of the shared temp root. Parallel CLI tests create
+    // sibling git workspaces there, and slim reports those siblings, so two
+    // sequential runs of the same project can otherwise disagree.
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let id = NEXT.fetch_add(1, Ordering::SeqCst);
+    let parent = std::env::temp_dir().join(format!("bloodrust-cli-{}-slim-alias-isolated-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&parent);
+    let dir = parent.join("project");
+    fs::create_dir_all(&dir).expect("create isolated scratch dir");
+    let project = Project(dir);
     project
         .write("Cargo.toml", MANIFEST)
         .write(".cargo/config.toml", CARGO_CONFIG)
