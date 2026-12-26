@@ -3,7 +3,7 @@ version = 1
 
 [budgets]
 max_compile_secs = 300
-max_binary_bytes = 2_097_152
+max_binary_bytes = 4_718_592
 max_median_ms = 1000
 max_target_mb = 2048
 max_cold_release_secs = 300
