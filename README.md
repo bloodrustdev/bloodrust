@@ -4,6 +4,8 @@
 
 Extreme-performance Rust in one command: faster dev builds, faster release binaries, and agent-verified unsafe.
 
+Website and agent guide: [bloodrust.dev](https://bloodrust.dev) ([llms.txt](https://bloodrust.dev/llms.txt) for coding agents)
+
 ## 30-second quickstart
 
 ```sh
