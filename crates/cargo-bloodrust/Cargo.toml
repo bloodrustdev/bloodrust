@@ -15,3 +15,5 @@ name = "cargo-bloodrust"
 path = "src/main.rs"
 
 [dependencies]
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
+syn = { version = "2", default-features = false, features = ["parsing", "visit", "full", "printing"] }

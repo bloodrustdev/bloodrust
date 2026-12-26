@@ -224,13 +224,38 @@ fn walk_manifests(dir: &Path, rel: &str, out: &mut Vec<String>) {
     }
 }
 
-/// Loads workspace crates by walking `Cargo.toml` files under `root`.
+fn workspace_member_dirs(root: &Path) -> Option<Vec<String>> {
+    let text = fs::read_to_string(root.join("Cargo.toml")).ok()?;
+    let table = toml::parse(&text).ok()?;
+    let members = table
+        .get("workspace")
+        .and_then(|value| value.as_table())
+        .and_then(|workspace| workspace.get("members"))
+        .and_then(|value| value.as_array())?;
+    let mut dirs = Vec::new();
+    for value in members {
+        let pattern = value.as_str()?;
+        if pattern.contains('*') {
+            return None;
+        }
+        dirs.push(pattern.to_owned());
+    }
+    Some(dirs)
+}
+
+/// Loads workspace crates from `[workspace].members` when present, otherwise by
+/// walking every `Cargo.toml` under `root`.
 pub fn load_workspace(root: &Path) -> Result<WorkspaceModel, String> {
     if !root.join("Cargo.toml").is_file() {
         return Err(format!("no Cargo.toml in {}", root.display()));
     }
-    let mut dirs = Vec::new();
-    walk_manifests(root, "", &mut dirs);
+    let dirs = if let Some(members) = workspace_member_dirs(root) {
+        members
+    } else {
+        let mut walked = Vec::new();
+        walk_manifests(root, "", &mut walked);
+        walked
+    };
     let mut model = WorkspaceModel::default();
     for rel in dirs {
         let Some((info, is_package)) = parse_crate_manifest(root, &rel) else {
@@ -279,7 +304,7 @@ fn is_global_path(model: &WorkspaceModel, rel: &str) -> bool {
     false
 }
 
-fn owning_crate<'a>(model: &'a WorkspaceModel, rel: &str) -> Option<&'a CrateInfo> {
+pub(crate) fn owning_crate<'a>(model: &'a WorkspaceModel, rel: &str) -> Option<&'a CrateInfo> {
     let mut best: Option<&CrateInfo> = None;
     for krate in &model.crates {
         let owned = if krate.dir.is_empty() {
