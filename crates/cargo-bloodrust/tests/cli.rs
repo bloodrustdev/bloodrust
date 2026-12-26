@@ -1249,3 +1249,47 @@ fn init_skill_installs_skill_md() {
     assert_code(&snippet, 0);
     assert!(stdout(&snippet).contains("cargo bloodrust query"));
 }
+
+#[test]
+fn cache_json_and_apply_scaffold_shared_agent_files() {
+    let project = Project::new("agent-cache");
+    project
+        .write("Cargo.toml", MANIFEST)
+        .write("src/lib.rs", "pub fn ping() -> u32 { 1 }\n");
+    let json = project.run(&["cache", "--shared-cache", "--ci-ram", "--json"]);
+    assert_code(&json, 0);
+    let body = stdout(&json);
+    assert_valid_json(&body);
+    assert!(body.contains("\"schema\":\"bloodrust-cache/v1\""), "{body}");
+    assert!(body.contains("\"backend\""), "{body}");
+    assert!(body.contains("\"CARGO_TARGET_DIR\""), "{body}");
+
+    assert_code(&project.run(&["cache", "--shared-cache", "--apply"]), 0);
+    assert!(project.read(".cargo/config.toml").contains("bloodrust cache"));
+    assert!(project.read(".cargo/bloodrust-agent-cargo.sh").contains("flock"));
+    let env = project.run(&["cache", "--shared-cache", "--print-env"]);
+    assert_code(&env, 0);
+    assert!(stdout(&env).contains("export CARGO_TARGET_DIR="));
+}
+
+#[test]
+fn ci_preset_apply_and_github_actions_snippet() {
+    let project = Project::new("ci-preset");
+    project
+        .write("Cargo.toml", MANIFEST)
+        .write("src/lib.rs", "pub fn ping() -> u32 { 2 }\n");
+    assert_code(&project.run(&["ci-preset", "--apply", "--dry-run"]), 0);
+    assert_code(&project.run(&["ci-preset", "--apply"]), 0);
+    let manifest = project.read("Cargo.toml");
+    assert!(manifest.contains("[profile.ci-fast-release]"), "{manifest}");
+    assert!(manifest.contains("lto = \"thin\""), "{manifest}");
+    let cfg = project.read(".cargo/config.toml");
+    assert!(cfg.contains("ci-preset"), "{cfg}");
+    let json = project.run(&["ci-preset", "--json"]);
+    assert_code(&json, 0);
+    let body = stdout(&json);
+    assert!(body.contains("bloodrust-ci-preset/v1"), "{body}");
+    let gha = project.run(&["ci-preset", "--emit-github-actions"]);
+    assert_code(&gha, 0);
+    assert!(stdout(&gha).contains("cargo bloodrust cache"));
+}

@@ -38,6 +38,8 @@ Run with `--json` and keep exit code 0:
 
 Optional diagnostics:
 
+- `cargo bloodrust cache --shared-cache --json` — shared compile cache / sccache status for multi-agent hosts.
+- `cargo bloodrust ci-preset --apply` — fast cold CI release profile and config preset.
 - `cargo bloodrust slim --json` — compile-time and `target/` bloat.
 - `cargo bloodrust hot-audit` — panic/alloc/spill on hot symbols.
 - `cargo bloodrust cache-audit --strict --json` — likely false sharing in structs.

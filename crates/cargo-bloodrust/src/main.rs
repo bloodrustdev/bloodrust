@@ -2,11 +2,14 @@
 //!
 //! Works both as `cargo-bloodrust <command>` and `cargo bloodrust <command>`.
 
+mod agent_cache;
 mod audit;
 mod autotune;
 mod bench;
+mod build_cache;
 mod cache_audit;
 mod ci_cost;
+mod ci_preset;
 mod config;
 mod exec;
 mod forge;
@@ -46,6 +49,8 @@ COMMANDS:
     autotune Measured hill-climber over kernel knobs gated on differential oracle parity
     query    Fast AST workspace inspection for coding agents (symbols, impls, callers, unsafe, deps)
     skill    Install the official bloodrust agent skill (alias: init-skill)
+    cache    Multi-agent shared compile cache (sccache / shared target / tmpfs) status and apply
+    ci-preset Fast cold CI release profile, config preset and optional benchmark
 
 OPTIONS:
     -h, --help       Show this help
@@ -231,6 +236,42 @@ Options:
     --snippet        Print only the AGENTS.md / CLAUDE.md snippet
 ";
 
+const CACHE_HELP: &str = "\
+cargo bloodrust cache [options]
+
+Detect and configure shared compilation caching for concurrent coding agents:
+sccache, a shared CARGO_TARGET_DIR, tmpfs (--ci-ram) and a flock-wrapped cargo helper.
+
+Options:
+    --path DIR         Workspace directory (default: .)
+    --shared-cache     Plan/use machine-wide shared target + sccache coordination
+    --ci-ram           Prefer /dev/shm tmpfs target when free RAM headroom is available
+    --min-ram-mib N    Required /dev/shm headroom for --ci-ram (default: 2048)
+    --apply            Write .cargo/config.toml snippet and .cargo/bloodrust-agent-cargo.sh
+    --dry-run          With --apply, print planned writes only
+    --json             Emit one compact bloodrust-cache/v1 object on stdout
+    --print-env        Print shell export lines for eval (agent-friendly)
+";
+
+const CI_PRESET_HELP: &str = "\
+cargo bloodrust ci-preset [options]
+
+Emit/apply the ci-fast-release profile and .cargo/config.toml preset tuned for fast
+cold CI walltime (thin LTO, tuned codegen-units, fast linker, strip) plus optional
+shared-cache / tmpfs wiring.
+
+Options:
+    --path DIR              Workspace directory (default: .)
+    --profile NAME          Alias for ci-fast-release (default preset when NAME is ci-fast-release)
+    --apply                 Append [profile.ci-fast-release] and config snippet; optional cache apply with --ci-ram
+    --ci-ram                After --apply, also run `cache --shared-cache --apply --ci-ram`
+    --dry-run               Preview file changes without writing
+    --json                  Emit bloodrust-ci-preset/v1 JSON on stdout
+    --emit-github-actions   Print a GitHub Actions snippet to stdout
+    --benchmark             Time release vs ci-fast-release cold/warm (requires --apply preset in tree)
+    --package NAME          Limit --benchmark to one workspace package
+";
+
 const AUTOTUNE_HELP: &str = "\
 cargo bloodrust autotune [options]
 
@@ -282,6 +323,8 @@ fn dispatch(args: &[String]) -> i32 {
                     "autotune" => print!("{AUTOTUNE_HELP}"),
                     "query" => print!("{QUERY_HELP}"),
                     "skill" | "init-skill" => print!("{SKILL_HELP}"),
+                    "cache" => print!("{CACHE_HELP}"),
+                    "ci-preset" => print!("{CI_PRESET_HELP}"),
                     _ => print!("{HELP}"),
                 }
             } else {
@@ -304,6 +347,8 @@ fn dispatch(args: &[String]) -> i32 {
         "autotune" => run_autotune(rest),
         "query" => query::run_query(rest),
         "skill" | "init-skill" => run_skill(rest),
+        "cache" => run_cache(rest),
+        "ci-preset" => run_ci_preset(rest),
         other => {
             eprintln!("error: unknown command `{other}`");
             eprintln!("Run `cargo bloodrust --help` for usage.");
@@ -661,6 +706,79 @@ fn run_skill(args: &[String]) -> i32 {
     skill::run(&opts)
 }
 
+fn run_cache(args: &[String]) -> i32 {
+    let mut opts = agent_cache::CacheCommandOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{CACHE_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, CACHE_HELP),
+            },
+            "--shared-cache" => opts.shared_cache = true,
+            "--ci-ram" => opts.ci_ram = true,
+            "--apply" => opts.apply = true,
+            "--dry-run" => opts.dry_run = true,
+            "--json" => opts.json = true,
+            "--print-env" => opts.print_env = true,
+            "--min-ram-mib" => match reader.value_for(flag, inline) {
+                Ok(value) => match value.parse::<u64>() {
+                    Ok(n) if n > 0 => opts.min_ram_mib = n,
+                    _ => return usage_error("`--min-ram-mib` must be a positive integer", CACHE_HELP),
+                },
+                Err(err) => return usage_error(&err, CACHE_HELP),
+            },
+            other => return usage_error(&format!("unknown option `{other}`"), CACHE_HELP),
+        }
+    }
+    agent_cache::run(&opts)
+}
+
+fn run_ci_preset(args: &[String]) -> i32 {
+    let mut opts = ci_preset::CiPresetOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{CI_PRESET_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, CI_PRESET_HELP),
+            },
+            "--profile" => match reader.value_for(flag, inline) {
+                Ok(value) if value == "ci-fast-release" => {}
+                Ok(value) => {
+                    return usage_error(
+                        &format!("unknown profile `{value}` (only ci-fast-release is supported)"),
+                        CI_PRESET_HELP,
+                    )
+                }
+                Err(err) => return usage_error(&err, CI_PRESET_HELP),
+            },
+            "--apply" => opts.apply = true,
+            "--dry-run" => opts.dry_run = true,
+            "--ci-ram" => opts.ci_ram = true,
+            "--json" => opts.json = true,
+            "--emit-github-actions" => opts.emit_github_actions = true,
+            "--benchmark" => opts.benchmark = true,
+            "--package" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.package = Some(value),
+                Err(err) => return usage_error(&err, CI_PRESET_HELP),
+            },
+            other => return usage_error(&format!("unknown option `{other}`"), CI_PRESET_HELP),
+        }
+    }
+    ci_preset::run(&opts)
+}
+
 fn run_autotune(args: &[String]) -> i32 {
     let mut opts = autotune::AutotuneOptions::default();
     let mut reader = ArgReader::new(args);
@@ -783,5 +901,12 @@ mod tests {
         );
         assert_eq!(dispatch(&["skill".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["query".to_owned(), "nope".to_owned()]), 2);
+        assert_eq!(dispatch(&["cache".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["ci-preset".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["cache".to_owned(), "--bogus".to_owned()]), 2);
+        assert_eq!(
+            dispatch(&["ci-preset".to_owned(), "--profile".to_owned(), "nope".to_owned()]),
+            2
+        );
     }
 }
