@@ -2,13 +2,49 @@
 
 # bloodrust
 
-Extreme-performance Rust stack: tune the compiler loop, specialize hot paths at
-runtime, ship Blood C-FFI kernels only when they beat SIMD Rust with bit-exact
-parity, and prove every change with budgets, oracles, and agent-first tooling.
-Used in production on
-[Nuthatch](https://github.com/nuthatch-org/nuthatch),
-[burrmill](https://github.com/nuthatch-org/burrmill), and
-[graph-node](https://github.com/graphprotocol/graph-node).
+Extreme-performance Rust in one command: faster dev builds, faster release binaries, and agent-verified unsafe.
+
+## 30-second quickstart
+
+```sh
+cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust
+cd your-existing-crate
+cargo bloodrust init --write-profiles
+cargo bloodrust bench
+cargo bloodrust gate --json
+cargo bloodrust pgo --bin YOUR_BINARY --workload './target/release/YOUR_BINARY'
+cargo bloodrust card --before before.json --after after.json --svg card.svg
+```
+
+`init` inspects your workspace, writes `bloodrust.toml` and `.cargo/config.toml` (use `--dry-run` for the exact diff, `--json` for agents), and prints the next two commands: `bench` and `gate`.
+
+## Three pillars
+
+| Pillar | What you get |
+| --- | --- |
+| **Dev loop** | Cranelift when nightly supports it, `wild` / `mold` / `lld` fast linker (auto-detected with graceful fallback), minimal dev debug info |
+| **Release loop** | Thin LTO, `codegen-units = 1`, `target-cpu=native`, `bloodrust` profile wired for `cargo bloodrust pgo` |
+| **Agent-trust gates** | `cargo bloodrust gate --json`: unsafe/`// SAFETY:` audit, `[oracle]` command, Miri when installed |
+| **Optional Blood C-FFI hot kernels** | `blood_ffi` bridge, `cargo bloodrust arena`, and hybrid examples (Rust oracle + Blood kernels) |
+
+## Real projects running bloodrust
+
+These repos use the same measure-oracle-gate workflow (no benchmark numbers claimed here; follow the links):
+
+- [nuthatch-org/nuthatch](https://github.com/nuthatch-org/nuthatch)
+- [nuthatch-org/burrmill](https://github.com/nuthatch-org/burrmill)
+- [nuthatch-org/graph-node](https://github.com/nuthatch-org/graph-node)
+
+Example terminal output from `cargo bloodrust card` (illustrative, not a claim about those repos):
+
+```
+bloodrust speedup receipt
+before      20.000 ms   ./slow
+after       10.000 ms   ./fast
+  2.00x faster (wall median)
+parity PASS   hardware linux-x86_64
+reproduce: ./fast
+```
 
 The **bloodrustc workflow** (configured via `cargo bloodrust init`, `slim`,
 `ci-preset`, `pgo`, and `forge`) splits dev and release. Dev loops favor Cranelift
@@ -24,7 +60,7 @@ Action.
 | --- | --- |
 | `crates/bloodrust` | Bare-metal primitives (`BumpArena`, zero-copy bytes, `verified_unsafe!`), differential oracles, `blood_ffi` for Blood hot kernels, `spsc`, hugepage/`io_uring` helpers |
 | `crates/bloodrust-jit` | Runtime x86_64 predicate JIT (columnar / EVM filters) with interpreter oracle fallback |
-| `crates/cargo-bloodrust` | Proof-gate CLI: `query`, `recheck`, `audit`, `bench`, `slim`, `hot-audit`, `cache-audit`, `forge`, `pgo`, `arena`, `autotune`, `cache`, `ci-preset`, `init-skill` (JSON receipts throughout) |
+| `crates/cargo-bloodrust` | Proof-gate CLI: `init`, `gate`, `card`, `query`, `recheck`, `audit`, `bench`, `slim`, `hot-audit`, `cache-audit`, `forge`, `pgo`, `arena`, `autotune`, `cache`, `ci-preset`, `init-skill` (JSON receipts throughout) |
 | `skills/bloodrust/` | Official agent skill for query, recheck, PGO, arena, and proof-gate loops |
 | `examples/evm-log-hybrid` | Rust vs Blood ERC-20 `Transfer` decoder with differential oracle |
 | `action/` | `bloodrust-gate`: audit, bench, oracle parity, and budget CI |
@@ -43,28 +79,26 @@ sections linked below.
 | [`v0.3.0`](#diff-scoped-rechecks) | `recheck` + `autotune` | `recheck` runs 6/6 impacted tests + oracle targets in <500 ms (493.612 ms with `cargo-nextest` `--json`, 368.985 ms with `cargo test` `--json`); `autotune` hill-climbs 16 oracle-verified trials (0 mismatches, `--miri` pass) for 3.008x (4.256 -> 1.415 ns/op) to 4.372x (6.379 -> 1.459 ns/op) speedup |
 | [`v0.4.0`](#v040-zero-syscall-primitives-cache-audit-and-bloodrust-jit) | SPSC ring, hugepage memory, `io_uring`, `cache-audit`, `bloodrust-jit` | `bloodrust-jit` native x86_64 predicates run 2.64x to 3.23x faster than the interpreter (13.617 / 12.942 / 4.244 ns/row vs 35.895 / 35.208 / 13.688), 0 mismatches over 800 oracle batches; `cache-audit --strict` fails the naive false-sharing fixture (exit 1) and passes the padded one (exit 0); hugepage buffer backed by 2 MiB `AnonHugePages`; `io_uring` SQPOLL active with registered-buffer round trip matching the `std` oracle; SPSC ring 44.32 ns/item vs `Mutex<VecDeque>` 188.22 ns/item |
 
-## Quickstart
+## Command cheat sheet
 
 ```sh
 cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust
-cd your-project
-cargo bloodrust init --write-profiles   # bloodrust.toml, .cargo/config.toml, profiles
-$EDITOR bloodrust.toml                  # set the build, artifacts, bench and oracle commands
-cargo bloodrust audit --strict
-cargo bloodrust bench                   # writes bloodrust-proof.json and bloodrust-proof.md
-cargo bloodrust bench --ci-cost         # adds the 4 CI-cost rows: target/ MB, cold release, dev and release rebuilds
-cargo bloodrust slim --json             # compile-time and target/ disk diagnosis for agents
-cargo bloodrust hot-audit --example kernel --symbol bloodrust_hot_   # panic/alloc/spill audit of machine code
+cargo bloodrust init [--dry-run] [--json] [--write-profiles] [--force]
+cargo bloodrust gate [--json] [--miri]
+cargo bloodrust bench [--json OUT] [--markdown OUT] [--ci-cost]
+cargo bloodrust audit [--strict] [--json]
+cargo bloodrust slim [--json] [--apply]
+cargo bloodrust hot-audit --example kernel --symbol bloodrust_hot_
 cargo bloodrust forge --example bench   # PGO + Fat LTO + native CPU (+ BOLT) receipts
-cargo bloodrust pgo --bin app --workload './target/release/app --bench' --dry-run   # lean 3-stage PGO plan
-cargo bloodrust arena --name hot_kernel --json   # Rust vs Blood kernel arena verdict
-cargo bloodrust recheck --dry-run       # git-diff-scoped surgical tests and oracle tests
-cargo bloodrust recheck                 # run only the impacted crates, filters and oracles
-cargo bloodrust autotune                # oracle-gated hill-climber over demo kernel knobs
-cargo bloodrust cache --shared-cache --json   # multi-agent sccache / shared target status
-cargo bloodrust ci-preset --apply --dry-run   # fast cold CI release profile preset
-cargo bloodrust query symbols --filter run --json   # fast symbol index for agents
-cargo bloodrust init-skill              # install skills/bloodrust into .claude/skills/bloodrust/
+cargo bloodrust pgo --bin app --workload './target/release/app --bench' --dry-run
+cargo bloodrust arena --name hot_kernel --json
+cargo bloodrust card --before A.json --after B.json [--svg path.svg]
+cargo bloodrust recheck [--dry-run]
+cargo bloodrust autotune
+cargo bloodrust cache --shared-cache --json
+cargo bloodrust ci-preset --apply --dry-run
+cargo bloodrust query symbols --filter run --json
+cargo bloodrust init-skill
 ```
 
 A check with no configured command is reported as SKIP, not as a failure, so
@@ -771,10 +805,10 @@ mentions `gh pr create`, and blocks it if either fails.
 ## Flagship references
 
 The bloodrustc workflow and proof gates evolved from performance work on
-[Nuthatch](https://github.com/nuthatch-org/nuthatch) `v5.25.7`,
-[burrmill](https://github.com/nuthatch-org/burrmill), and
-[graph-node](https://github.com/graphprotocol/graph-node). No figures from those
-repositories are reproduced here; see each project for its own benchmarks.
+[nuthatch-org/nuthatch](https://github.com/nuthatch-org/nuthatch),
+[nuthatch-org/burrmill](https://github.com/nuthatch-org/burrmill), and
+[nuthatch-org/graph-node](https://github.com/nuthatch-org/graph-node). No figures
+from those repositories are reproduced here; see each project for its own benchmarks.
 
 ## Docs
 
