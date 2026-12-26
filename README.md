@@ -2,18 +2,33 @@
 
 # bloodrust
 
-Fast, small and verifiable Rust: a zero-dependency primitives crate, a cargo
-subcommand that enforces budgets, a GitHub Action and an AI agent plugin.
+Extreme-performance Rust stack: tune the compiler loop, specialize hot paths at
+runtime, ship Blood C-FFI kernels only when they beat SIMD Rust with bit-exact
+parity, and prove every change with budgets, oracles, and agent-first tooling.
+Used in production on
+[Nuthatch](https://github.com/nuthatch-org/nuthatch),
+[burrmill](https://github.com/nuthatch-org/burrmill), and
+[graph-node](https://github.com/graphprotocol/graph-node).
 
-| Part | What it does |
+The **bloodrustc workflow** (configured via `cargo bloodrust init`, `slim`,
+`ci-preset`, `pgo`, and `forge`) splits dev and release. Dev loops favor Cranelift
+when available, fast linkers (`wild` or `mold`), and unpacked debug info.
+Release builds go through LLVM with thin LTO, profile-guided optimization,
+optional BOLT, and `target-cpu=native` when you want it. **`bloodrust-jit`**
+specializes predicates at runtime on x86_64. **`cargo-bloodrust`** is the
+agent-first CLI: `query`, `cache`, `ci-preset`, `pgo`, `arena`, plus Miri,
+oracle, and unsafe audit gates wired into `bench`, `audit`, and the GitHub
+Action.
+
+| Layer | What it does |
 | --- | --- |
-| `crates/bloodrust` | `BumpArena`, zero-copy byte helpers, `verified_unsafe!`, differential oracle and state-machine runners, `blood_ffi` bridge, `spsc` ring, aligned/hugepage memory and `uring` helper |
-| `crates/bloodrust-jit` | Runtime x86_64 predicate JIT for columnar and EVM log filters with a reference interpreter fallback |
-| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit`, `bench`, `slim` (alias `compile-audit`), `hot-audit`, `cache-audit` (alias `false-sharing`), `forge`, `pgo`, `arena`, `recheck`, `autotune`, `cache`, `ci-preset`, `query` and `init-skill`, with JSON and proof output |
-| `skills/bloodrust/` | Official agent skill (`SKILL.md`) for query, recheck, audit and proof-gate loops |
-| `examples/evm-log-hybrid` | ERC-20 `Transfer` decoder in Rust and Blood with a differential oracle |
-| `action/` | `bloodrust-gate` composite GitHub Action |
-| `plugin/` | `/bloodrust` skill, `verify.md` template and pre-PR hook |
+| `crates/bloodrust` | Bare-metal primitives (`BumpArena`, zero-copy bytes, `verified_unsafe!`), differential oracles, `blood_ffi` for Blood hot kernels, `spsc`, hugepage/`io_uring` helpers |
+| `crates/bloodrust-jit` | Runtime x86_64 predicate JIT (columnar / EVM filters) with interpreter oracle fallback |
+| `crates/cargo-bloodrust` | Proof-gate CLI: `query`, `recheck`, `audit`, `bench`, `slim`, `hot-audit`, `cache-audit`, `forge`, `pgo`, `arena`, `autotune`, `cache`, `ci-preset`, `init-skill` (JSON receipts throughout) |
+| `skills/bloodrust/` | Official agent skill for query, recheck, PGO, arena, and proof-gate loops |
+| `examples/evm-log-hybrid` | Rust vs Blood ERC-20 `Transfer` decoder with differential oracle |
+| `action/` | `bloodrust-gate`: audit, bench, oracle parity, and budget CI |
+| `plugin/` | `/bloodrust` skill, `verify.md` template, pre-PR hook |
 
 ## Verified release receipts
 
@@ -755,10 +770,11 @@ mentions `gh pr create`, and blocks it if either fails.
 
 ## Flagship references
 
-The working method behind bloodrust (measure, keep an oracle, gate on budgets)
-comes from performance work on [Nuthatch](https://github.com/nuthatch-org/nuthatch)
-`v5.25.7` and [burrmill](https://github.com/nuthatch-org/burrmill). No figures
-from those projects are reproduced here; see their repositories.
+The bloodrustc workflow and proof gates evolved from performance work on
+[Nuthatch](https://github.com/nuthatch-org/nuthatch) `v5.25.7`,
+[burrmill](https://github.com/nuthatch-org/burrmill), and
+[graph-node](https://github.com/graphprotocol/graph-node). No figures from those
+repositories are reproduced here; see each project for its own benchmarks.
 
 ## Docs
 
