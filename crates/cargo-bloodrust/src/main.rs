@@ -777,7 +777,10 @@ mod tests {
             2
         );
         assert_eq!(dispatch(&["query".to_owned(), "--help".to_owned()]), 0);
-        assert_eq!(dispatch(&["query".to_owned(), "deps".to_owned(), "--json".to_owned()]), 0);
+        assert_eq!(
+            dispatch(&["query".to_owned(), "deps".to_owned(), "--json".to_owned()]),
+            0
+        );
         assert_eq!(dispatch(&["skill".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["query".to_owned(), "nope".to_owned()]), 2);
     }

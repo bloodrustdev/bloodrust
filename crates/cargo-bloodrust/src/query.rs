@@ -12,9 +12,8 @@ use std::time::Instant;
 use syn::spanned::Spanned;
 use syn::visit::Visit;
 use syn::{
-    FnArg, ForeignItem, ImplItem, ImplItemFn, ItemConst, ItemEnum, ItemFn, ItemImpl, ItemMod, ItemStatic,
-    ItemStruct, ItemTrait, ItemType, Path as SynPath, ReturnType, Signature, StaticMutability, TraitItemFn,
-    Type, Visibility,
+    FnArg, ForeignItem, ImplItem, ImplItemFn, ItemConst, ItemEnum, ItemFn, ItemImpl, ItemMod, ItemStatic, ItemStruct,
+    ItemTrait, ItemType, Path as SynPath, ReturnType, Signature, StaticMutability, TraitItemFn, Type, Visibility,
 };
 
 pub const QUERY_SCHEMA: &str = "bloodrust-query/v1";
@@ -385,7 +384,10 @@ impl<'ast> Visit<'ast> for FileIndexVisitor<'_, '_> {
 
     fn visit_item_struct(&mut self, node: &'ast ItemStruct) {
         let line = line_of_source(self.source, node.span());
-        let sig = format!("struct {}", type_generics_suffix(&node.ident.to_string(), &node.generics));
+        let sig = format!(
+            "struct {}",
+            type_generics_suffix(&node.ident.to_string(), &node.generics)
+        );
         self.push_symbol(&node.ident.to_string(), SymbolKind::Struct, line, &node.vis, sig);
     }
 
@@ -397,17 +399,16 @@ impl<'ast> Visit<'ast> for FileIndexVisitor<'_, '_> {
 
     fn visit_item_trait(&mut self, node: &'ast ItemTrait) {
         let line = line_of_source(self.source, node.span());
-        let sig = format!("trait {}", type_generics_suffix(&node.ident.to_string(), &node.generics));
+        let sig = format!(
+            "trait {}",
+            type_generics_suffix(&node.ident.to_string(), &node.generics)
+        );
         self.push_symbol(&node.ident.to_string(), SymbolKind::Trait, line, &node.vis, sig);
     }
 
     fn visit_item_type(&mut self, node: &'ast ItemType) {
         let line = line_of_source(self.source, node.span());
-        let sig = format!(
-            "type {} = {}",
-            node.ident,
-            type_tail(&node.ty)
-        );
+        let sig = format!("type {} = {}", node.ident, type_tail(&node.ty));
         self.push_symbol(&node.ident.to_string(), SymbolKind::Type, line, &node.vis, sig);
     }
 
@@ -459,7 +460,10 @@ impl<'ast> Visit<'ast> for FileIndexVisitor<'_, '_> {
             });
         }
         if self.ctx.filter.is_none()
-            || self.ctx.filter.is_some_and(|f| target.contains(f) || impl_label.contains(f))
+            || self
+                .ctx
+                .filter
+                .is_some_and(|f| target.contains(f) || impl_label.contains(f))
         {
             self.ctx.impls.push(ImplRow {
                 crate_name: self.crate_name.clone(),
@@ -515,7 +519,8 @@ fn build_index<'a>(
         };
         ctx.ingest_file(&path, &source, &file_ast);
     }
-    ctx.symbols.sort_by(|a, b| (&a.file, a.line, &a.name).cmp(&(&b.file, b.line, &b.name)));
+    ctx.symbols
+        .sort_by(|a, b| (&a.file, a.line, &a.name).cmp(&(&b.file, b.line, &b.name)));
     ctx.impls.sort_by(|a, b| (&a.file, a.line).cmp(&(&b.file, b.line)));
     ctx
 }
@@ -873,10 +878,7 @@ pub fn run_symbols(
                 ("schema", Json::str(QUERY_SCHEMA)),
                 ("cmd", Json::str("symbols")),
                 ("ms", Json::Float(ms)),
-                (
-                    "symbols",
-                    Json::Array(index.symbols.iter().map(symbol_json).collect())
-                ),
+                ("symbols", Json::Array(index.symbols.iter().map(symbol_json).collect())),
             ])
             .to_compact()
         );
@@ -884,7 +886,12 @@ pub fn run_symbols(
         for row in &index.symbols {
             println!(
                 "{} {} {}:{} {} {}",
-                row.crate_name, row.kind.as_str(), row.file, row.line, row.vis, row.sig
+                row.crate_name,
+                row.kind.as_str(),
+                row.file,
+                row.line,
+                row.vis,
+                row.sig
             );
         }
         print_timing(false, ms);
@@ -1061,7 +1068,10 @@ pub fn run_deps(opts: &QueryOptions, crate_name: Option<&str>) -> i32 {
                 ("schema", Json::str(QUERY_SCHEMA)),
                 ("cmd", Json::str("deps")),
                 ("ms", Json::Float(ms)),
-                ("crates", Json::Array(report.crates.iter().map(|c| Json::str(c.as_str())).collect())),
+                (
+                    "crates",
+                    Json::Array(report.crates.iter().map(|c| Json::str(c.as_str())).collect())
+                ),
                 (
                     "edges",
                     Json::Array(
@@ -1089,9 +1099,7 @@ pub fn run_deps(opts: &QueryOptions, crate_name: Option<&str>) -> i32 {
         println!(
             "external dependency keys (manifest): {}; lock packages: {}",
             report.external_crates,
-            lock_total
-                .map(|n| n.to_string())
-                .unwrap_or_else(|| "?".into())
+            lock_total.map(|n| n.to_string()).unwrap_or_else(|| "?".into())
         );
         print_timing(false, ms);
     }
@@ -1225,13 +1233,7 @@ fn run_query_sub(sub: &str, args: &[String]) -> i32 {
     }
 
     match sub {
-        "symbols" => run_symbols(
-            &opts,
-            crate_name.as_deref(),
-            kind,
-            pub_only,
-            filter.as_deref(),
-        ),
+        "symbols" => run_symbols(&opts, crate_name.as_deref(), kind, pub_only, filter.as_deref()),
         "impls" => {
             let Some(target) = positional.first() else {
                 return query_usage("`impls` requires <TypeOrTrait>");
