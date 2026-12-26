@@ -80,6 +80,85 @@ fn clean_project(name: &str, lib: &str) -> Project {
 }
 
 #[test]
+fn init_json_reports_next_commands() {
+    let project = Project::new("init-json");
+    project.write("Cargo.toml", MANIFEST);
+    let out = project.run(&["init", "--json", "--force"]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert_valid_json(&json);
+    assert!(json.contains("bloodrust-init/v1"), "{json}");
+    assert!(json.contains("cargo bloodrust bench"), "{json}");
+    assert!(json.contains("cargo bloodrust gate --json"), "{json}");
+}
+
+#[test]
+fn init_workspace_fixture_detected_in_json() {
+    let project = Project::new("init-ws");
+    project.write(
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"crates/a\"]\n",
+    );
+    let out = project.run(&["init", "--json", "--force"]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert!(json.contains("workspace"), "{json}");
+    assert!(json.contains("crates/a"), "{json}");
+}
+
+#[test]
+fn gate_json_skips_miri_without_nightly() {
+    let project = Project::new("gate-json");
+    project
+        .write("Cargo.toml", MANIFEST)
+        .write("src/lib.rs", "pub fn ok() -> u32 { 1 }\n")
+        .write("bloodrust.toml", "[oracle]\ncommand = \"true\"\n");
+    let out = project.run(&["gate", "--json"]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert_valid_json(&json);
+    assert!(json.contains("bloodrust-gate/v1"), "{json}");
+    assert!(json.contains("unsafe_audit"), "{json}");
+    assert!(json.contains("oracle"), "{json}");
+}
+
+#[test]
+fn card_before_after_receipts() {
+    let project = Project::new("card");
+    project
+        .write(
+            "before.json",
+            "{\"schema\":\"bloodrust-proof/v1\",\"bench\":{\"median_ms\":20.0,\"command\":\"./slow\"},\"oracle\":{\"passed\":true}}",
+        )
+        .write(
+            "after.json",
+            "{\"schema\":\"bloodrust-proof/v1\",\"bench\":{\"median_ms\":10.0,\"command\":\"./fast\"},\"oracle\":{\"passed\":true},\"os\":\"linux\",\"arch\":\"x86_64\"}",
+        );
+    let out = project.run(&["card", "--before", "before.json", "--after", "after.json", "--plain"]);
+    assert_code(&out, 0);
+    let text = stdout(&out);
+    assert!(text.contains("2.00x"), "{text}");
+    assert!(text.contains("parity PASS"), "{text}");
+
+    let json_out = project.run(&[
+        "card",
+        "--before",
+        "before.json",
+        "--after",
+        "after.json",
+        "--json",
+        "--svg",
+        "out.svg",
+    ]);
+    assert_code(&json_out, 0);
+    let json = stdout(&json_out);
+    assert_valid_json(&json);
+    assert!(json.contains("speedup") && json.contains("2.0"), "{json}");
+    let svg = project.read("out.svg");
+    assert!(svg.contains("<svg") && svg.contains("#DC143C"), "{svg}");
+}
+
+#[test]
 fn init_dry_run_writes_nothing() {
     let project = Project::new("dry");
     let out = project.run(&["init", "--dry-run"]);
@@ -116,7 +195,9 @@ fn init_scaffolds_and_keeps_existing_files_without_force() {
 #[test]
 fn freshly_initialised_config_loads_in_bench() {
     let project = Project::new("fresh");
-    project.write("Cargo.toml", MANIFEST);
+    project
+        .write("Cargo.toml", MANIFEST)
+        .write("src/lib.rs", "pub fn ready() -> bool { true }\n");
     assert_code(&project.run(&["init"]), 0);
     let out = project.run(&["bench"]);
     assert_code(&out, 0);

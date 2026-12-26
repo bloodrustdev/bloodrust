@@ -877,7 +877,8 @@ fn check_budgets(root: &Path, budgets: &Budgets, commands: &config::Commands, is
     }
 }
 
-fn run_checks(root: &Path) -> AuditReport {
+/// Runs all audit checks and returns a report without printing.
+pub fn gather(root: &Path) -> AuditReport {
     let mut issues = Vec::new();
     let mut budgets = Budgets::default();
     let mut commands = config::Commands::default();
@@ -937,7 +938,7 @@ pub fn run(opts: &AuditOptions) -> i32 {
         eprintln!("error: audit directory does not exist: {}", dir.display());
         return 2;
     }
-    let report = run_checks(dir);
+    let report = gather(dir);
 
     if opts.json {
         print!("{}", report.to_json().to_pretty());

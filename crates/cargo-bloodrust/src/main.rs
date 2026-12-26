@@ -8,11 +8,13 @@ mod autotune;
 mod bench;
 mod build_cache;
 mod cache_audit;
+mod card;
 mod ci_cost;
 mod ci_preset;
 mod config;
 mod exec;
 mod forge;
+mod gate;
 mod hot_audit;
 mod init;
 mod json;
@@ -41,6 +43,8 @@ USAGE:
 
 COMMANDS:
     init     Scaffold .cargo/config.toml, bloodrust.toml and release profiles
+    gate     Agent-trust CI preset: unsafe audit, oracle and Miri (JSON for agents)
+    card     Before/after speedup receipt for terminal or SVG (share on X)
     bench    Measure build, artifacts, benchmark, oracle and CI cost; write proof files
     audit    Static and build audit for unsafe, allocations, config and deps
     slim     Compile-time and target/ disk hill-climber (alias: compile-audit)
@@ -64,21 +68,55 @@ Run `cargo bloodrust <command> --help` for command options.
 ";
 
 const INIT_HELP: &str = "\
-cargo bloodrust init [--dir PATH] [--dry-run] [--force] [--cranelift] [--minimal-debug] [--wasm] [--write-profiles]
+cargo bloodrust init [--dir PATH] [--dry-run] [--force] [--json] [--cranelift] [--no-cranelift]
+                     [--minimal-debug] [--wasm] [--write-profiles]
 
-Writes or updates:
-    .cargo/config.toml   fast linker (mold/lld), unpacked debug info, optional sccache snippet
-    bloodrust.toml       budgets, CI-cost config and [build]/[artifacts]/[bench]/[oracle] commands
+Inspects the Cargo workspace or crate and writes bloodrust.toml plus .cargo/config.toml:
+    Dev loop: Cranelift when nightly supports it, wild/mold/lld fast linker (graceful fallback)
+    Release loop: thin LTO, codegen-units = 1, target-cpu=native, PGO-ready bloodrust profile
+    Gate preset: oracle command and [gate] section for `cargo bloodrust gate --json`
 
 Options:
     --dir PATH       Target project directory (default: .)
-    --dry-run        Print actions without writing anything
+    --dry-run        Print exact file diffs without writing
     --force          Overwrite existing generated files
-    --cranelift      Add the Cranelift dev backend snippet to .cargo/config.toml
+    --json           Compact JSON summary for coding agents (includes next commands)
+    --cranelift      Force Cranelift dev backend snippets
+    --no-cranelift   Skip Cranelift even when nightly supports it
     --minimal-debug  Set [profile.dev] debug = 0 instead of \"line-tables-only\"
     --wasm           Add the size-first wasm32-unknown-unknown target snippet
     --write-profiles Append [profile.release], [profile.bloodrust] and
-                     [profile.bloodrust-wasm] to Cargo.toml instead of only printing them
+                     [profile.bloodrust-wasm] to Cargo.toml
+";
+
+const GATE_HELP: &str = "\
+cargo bloodrust gate [--dir PATH] [--config bloodrust.toml] [--json] [--miri]
+
+Runs the agent-trust CI preset:
+    1. Unsafe/purity audit (errors on missing // SAFETY: comments)
+    2. [oracle].command from bloodrust.toml (SKIP if unset)
+    3. cargo +nightly miri test when Miri is installed (SKIP otherwise; --miri requires it)
+
+Options:
+    --dir PATH       Project directory (default: .)
+    --config PATH    bloodrust.toml path (default: ./bloodrust.toml)
+    --json           Emit one bloodrust-gate/v1 object on stdout
+    --miri           Fail when Miri is not available
+";
+
+const CARD_HELP: &str = "\
+cargo bloodrust card --before PATH --after PATH | --receipt PATH [--json] [--svg PATH] [--plain]
+
+Reads benchmark or forge JSON receipts and prints a speedup card (wall median, multiplier,
+parity, hardware, reproduce command). With --svg, writes a dark-mode share image.
+
+Options:
+    --before PATH    Before receipt JSON (proof or forge baseline timing)
+    --after PATH     After receipt JSON
+    --receipt PATH   Single forge/PGO receipt with baseline and pgo sections
+    --json           Emit bloodrust-card/v1 JSON on stdout
+    --svg PATH       Write a crimson-on-black SVG benchmark card
+    --plain          Disable ANSI colors in terminal output
 ";
 
 const BENCH_HELP: &str = "\
@@ -370,6 +408,8 @@ fn dispatch(args: &[String]) -> i32 {
             if let Some(sub) = rest.first().map(String::as_str) {
                 match sub {
                     "init" => print!("{INIT_HELP}"),
+                    "gate" => print!("{GATE_HELP}"),
+                    "card" => print!("{CARD_HELP}"),
                     "bench" => print!("{BENCH_HELP}"),
                     "audit" => print!("{AUDIT_HELP}"),
                     "slim" | "compile-audit" => print!("{SLIM_HELP}"),
@@ -396,6 +436,8 @@ fn dispatch(args: &[String]) -> i32 {
             0
         }
         "init" => run_init(rest),
+        "gate" => run_gate(rest),
+        "card" => run_card(rest),
         "bench" => run_bench(rest),
         "audit" => run_audit(rest),
         "slim" | "compile-audit" => run_slim(rest),
@@ -470,7 +512,9 @@ fn run_init(args: &[String]) -> i32 {
             },
             "--dry-run" => opts.dry_run = true,
             "--force" => opts.force = true,
-            "--cranelift" => opts.cranelift = true,
+            "--json" => opts.json = true,
+            "--cranelift" => opts.cranelift = Some(true),
+            "--no-cranelift" => opts.cranelift = Some(false),
             "--minimal-debug" => opts.minimal_debug = true,
             "--wasm" => opts.wasm = true,
             "--write-profiles" => opts.write_profiles = true,
@@ -478,6 +522,69 @@ fn run_init(args: &[String]) -> i32 {
         }
     }
     init::run(&opts)
+}
+
+fn run_gate(args: &[String]) -> i32 {
+    let mut opts = gate::GateOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{GATE_HELP}");
+                return 0;
+            }
+            "--dir" | "--path" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.dir = PathBuf::from(value),
+                Err(err) => return usage_error(&err, GATE_HELP),
+            },
+            "--config" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.config = PathBuf::from(value),
+                Err(err) => return usage_error(&err, GATE_HELP),
+            },
+            "--json" => opts.json = true,
+            "--miri" => opts.miri = true,
+            other => return usage_error(&format!("unknown option `{other}`"), GATE_HELP),
+        }
+    }
+    gate::run(&opts)
+}
+
+fn run_card(args: &[String]) -> i32 {
+    let mut opts = card::CardOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{CARD_HELP}");
+                return 0;
+            }
+            "--before" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.before = Some(PathBuf::from(value)),
+                Err(err) => return usage_error(&err, CARD_HELP),
+            },
+            "--after" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.after = Some(PathBuf::from(value)),
+                Err(err) => return usage_error(&err, CARD_HELP),
+            },
+            "--receipt" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.receipt = Some(PathBuf::from(value)),
+                Err(err) => return usage_error(&err, CARD_HELP),
+            },
+            "--json" => opts.json = true,
+            "--svg" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.svg = Some(PathBuf::from(value)),
+                Err(err) => return usage_error(&err, CARD_HELP),
+            },
+            "--plain" => opts.plain = true,
+            other => return usage_error(&format!("unknown option `{other}`"), CARD_HELP),
+        }
+    }
+    if opts.before.is_none() && opts.after.is_none() && opts.receipt.is_none() {
+        return usage_error("card needs --before and --after, or --receipt", CARD_HELP);
+    }
+    card::run(&opts)
 }
 
 fn run_bench(args: &[String]) -> i32 {

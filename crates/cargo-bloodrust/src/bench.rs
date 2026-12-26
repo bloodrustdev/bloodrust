@@ -1320,7 +1320,7 @@ require_oracle_pass = true
 
     #[test]
     fn toml_module_is_used_for_config_roundtrip() {
-        let text = crate::init::render_bloodrust_toml();
+        let text = crate::init::render_bloodrust_toml(&crate::init::ProjectKind::Missing);
         let parsed = toml::parse(&text).unwrap();
         assert!(parsed.contains_key("budgets"));
         assert!(parsed.contains_key("ci_cost"));
