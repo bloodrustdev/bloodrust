@@ -16,6 +16,8 @@ mod forge;
 mod hot_audit;
 mod init;
 mod json;
+mod kernel_arena;
+mod pgo;
 mod query;
 mod recheck;
 mod skill;
@@ -45,6 +47,8 @@ COMMANDS:
     hot-audit Disassemble hot kernels; report bounds-check panics, allocations and spills
     cache-audit Static heuristic scan for likely 64-byte cache-line false sharing (alias: false-sharing)
     forge    PGO + Fat LTO + native CPU + BOLT pipeline with before/after receipts
+    pgo      Lean three-stage PGO release build (+ optional BOLT) with JSON receipt
+    arena    Rust vs Blood kernel arena with differential parity and timing verdict
     recheck  Git-diff-scoped surgical test and oracle runner
     autotune Measured hill-climber over kernel knobs gated on differential oracle parity
     query    Fast AST workspace inspection for coding agents (symbols, impls, callers, unsafe, deps)
@@ -176,6 +180,59 @@ Options:
     --path DIR         Workspace or directory to scan (default: .)
     --json             Emit one compact bloodrust-cache-audit/v1 object on stdout
     --strict           Exit non-zero when any finding exists
+";
+
+const PGO_HELP: &str = "\
+cargo bloodrust pgo --bin NAME | --example NAME [options]
+
+Three-stage automated PGO pipeline: instrumented build, workload profile
+collection (llvm-profdata merge), then profile-use release build into the
+project target/ tree. With --native (default), the final link uses
+-C target-cpu=native -C lto=thin -C codegen-units=1. Optional --bolt runs
+llvm-bolt when llvm-bolt and perf are available; otherwise status explains the skip.
+
+Options:
+    --bin NAME          Binary target to optimize
+    --example NAME      Example target to optimize
+    --package NAME      Package to build
+    --profile NAME      Cargo profile (default: release)
+    --workload CMD      Shell command for the instrumented binary; {bin} is
+                        replaced and BLOODRUST_PGO_BIN is set
+    --native            Enable native CPU + thin LTO flags (default: on)
+    --no-native         Disable native CPU / thin LTO rustflags on the PGO build
+    --bolt              Attempt a post-link llvm-bolt pass on the PGO binary
+    --path DIR          Workspace directory (default: .)
+    --json              Emit one compact bloodrust-pgo/v1 receipt on stdout
+    --dry-run           Print the three pipeline stages (commands and env) only
+    --keep-temp         Keep target/bloodrust-pgo-* scratch directories
+";
+
+const ARENA_HELP: &str = "\
+cargo bloodrust arena [options]
+
+Head-to-head bare-metal SIMD Rust kernels vs Blood C-FFI hot kernels with
+parity oracle checks and timing verdicts (ship_blood, ship_rust, parity_failed).
+
+Configure named benchmarks in bloodrust.toml:
+
+    [arena.my_kernel]
+    rust_cmd = \"...\"
+    blood_cmd = \"...\"
+    oracle_check = \"stdout\"   # stdout | exit-code | hash | shell command
+    iterations = 5
+    warmup = 1
+    min_speedup_pct = 10
+
+Options:
+    --config PATH       Config file (default: bloodrust.toml)
+    --name NAME         Arena benchmark name from [arena.NAME]
+    --cmd-rust CMD      Rust kernel command (with --cmd-blood)
+    --cmd-blood CMD     Blood kernel command (with --cmd-rust)
+    --oracle-check MODE Override oracle_check for this run
+    --iterations N      Timed iterations after warmup
+    --warmup N          Warmup iterations (default: 1)
+    --path DIR          Workspace directory (default: .)
+    --json              Emit bloodrust-arena/v1 JSON on stdout
 ";
 
 const FORGE_HELP: &str = "\
@@ -319,6 +376,8 @@ fn dispatch(args: &[String]) -> i32 {
                     "hot-audit" => print!("{HOT_AUDIT_HELP}"),
                     "cache-audit" | "false-sharing" => print!("{CACHE_AUDIT_HELP}"),
                     "forge" => print!("{FORGE_HELP}"),
+                    "pgo" => print!("{PGO_HELP}"),
+                    "arena" => print!("{ARENA_HELP}"),
                     "recheck" => print!("{RECHECK_HELP}"),
                     "autotune" => print!("{AUTOTUNE_HELP}"),
                     "query" => print!("{QUERY_HELP}"),
@@ -343,6 +402,8 @@ fn dispatch(args: &[String]) -> i32 {
         "hot-audit" => run_hot_audit(rest),
         "cache-audit" | "false-sharing" => run_cache_audit(rest),
         "forge" => run_forge(rest),
+        "pgo" => run_pgo(rest),
+        "arena" => run_arena(rest),
         "recheck" => run_recheck(rest),
         "autotune" => run_autotune(rest),
         "query" => query::run_query(rest),
@@ -590,6 +651,107 @@ fn run_cache_audit(args: &[String]) -> i32 {
         }
     }
     cache_audit::run(&opts)
+}
+
+fn run_pgo(args: &[String]) -> i32 {
+    let mut opts = pgo::PgoOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{PGO_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, PGO_HELP),
+            },
+            "--bin" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.bin = Some(value),
+                Err(err) => return usage_error(&err, PGO_HELP),
+            },
+            "--example" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.example = Some(value),
+                Err(err) => return usage_error(&err, PGO_HELP),
+            },
+            "--package" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.package = Some(value),
+                Err(err) => return usage_error(&err, PGO_HELP),
+            },
+            "--profile" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.profile = value,
+                Err(err) => return usage_error(&err, PGO_HELP),
+            },
+            "--workload" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.workload = Some(value),
+                Err(err) => return usage_error(&err, PGO_HELP),
+            },
+            "--native" => opts.native = true,
+            "--no-native" => opts.native = false,
+            "--bolt" => opts.bolt = true,
+            "--json" => opts.json = true,
+            "--dry-run" => opts.dry_run = true,
+            "--keep-temp" => opts.keep_temp = true,
+            other => return usage_error(&format!("unknown option `{other}`"), PGO_HELP),
+        }
+    }
+    pgo::run(&opts)
+}
+
+fn run_arena(args: &[String]) -> i32 {
+    let mut opts = kernel_arena::ArenaOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{ARENA_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, ARENA_HELP),
+            },
+            "--config" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.config = PathBuf::from(value),
+                Err(err) => return usage_error(&err, ARENA_HELP),
+            },
+            "--name" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.name = Some(value),
+                Err(err) => return usage_error(&err, ARENA_HELP),
+            },
+            "--cmd-rust" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.cmd_rust = Some(value),
+                Err(err) => return usage_error(&err, ARENA_HELP),
+            },
+            "--cmd-blood" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.cmd_blood = Some(value),
+                Err(err) => return usage_error(&err, ARENA_HELP),
+            },
+            "--oracle-check" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.oracle_check = Some(value),
+                Err(err) => return usage_error(&err, ARENA_HELP),
+            },
+            "--iterations" => match reader.value_for(flag, inline) {
+                Ok(value) => match value.parse::<usize>() {
+                    Ok(n) if n >= 1 => opts.iterations = Some(n),
+                    _ => return usage_error("`--iterations` must be a positive integer", ARENA_HELP),
+                },
+                Err(err) => return usage_error(&err, ARENA_HELP),
+            },
+            "--warmup" => match reader.value_for(flag, inline) {
+                Ok(value) => match value.parse::<usize>() {
+                    Ok(n) => opts.warmup = Some(n),
+                    Err(_) => return usage_error("`--warmup` must be a non-negative integer", ARENA_HELP),
+                },
+                Err(err) => return usage_error(&err, ARENA_HELP),
+            },
+            "--json" => opts.json = true,
+            other => return usage_error(&format!("unknown option `{other}`"), ARENA_HELP),
+        }
+    }
+    kernel_arena::run(&opts)
 }
 
 fn run_forge(args: &[String]) -> i32 {
@@ -870,8 +1032,12 @@ mod tests {
         assert_eq!(dispatch(&["false-sharing".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["cache-audit".to_owned(), "--bogus".to_owned()]), 2);
         assert_eq!(dispatch(&["forge".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["pgo".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["arena".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["hot-audit".to_owned(), "--bogus".to_owned()]), 2);
         assert_eq!(dispatch(&["forge".to_owned(), "--bogus".to_owned()]), 2);
+        assert_eq!(dispatch(&["pgo".to_owned(), "--bogus".to_owned()]), 2);
+        assert_eq!(dispatch(&["arena".to_owned(), "--bogus".to_owned()]), 2);
         assert_eq!(dispatch(&["forge".to_owned(), "--runs".to_owned(), "0".to_owned()]), 2);
         assert_eq!(dispatch(&["compile-audit".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["recheck".to_owned(), "--help".to_owned()]), 0);

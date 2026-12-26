@@ -9,7 +9,7 @@ subcommand that enforces budgets, a GitHub Action and an AI agent plugin.
 | --- | --- |
 | `crates/bloodrust` | `BumpArena`, zero-copy byte helpers, `verified_unsafe!`, differential oracle and state-machine runners, `blood_ffi` bridge, `spsc` ring, aligned/hugepage memory and `uring` helper |
 | `crates/bloodrust-jit` | Runtime x86_64 predicate JIT for columnar and EVM log filters with a reference interpreter fallback |
-| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit`, `bench`, `slim` (alias `compile-audit`), `hot-audit`, `cache-audit` (alias `false-sharing`), `forge`, `recheck`, `autotune`, `cache`, `ci-preset`, `query` and `init-skill`, with JSON and proof output |
+| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit`, `bench`, `slim` (alias `compile-audit`), `hot-audit`, `cache-audit` (alias `false-sharing`), `forge`, `pgo`, `arena`, `recheck`, `autotune`, `cache`, `ci-preset`, `query` and `init-skill`, with JSON and proof output |
 | `skills/bloodrust/` | Official agent skill (`SKILL.md`) for query, recheck, audit and proof-gate loops |
 | `examples/evm-log-hybrid` | ERC-20 `Transfer` decoder in Rust and Blood with a differential oracle |
 | `action/` | `bloodrust-gate` composite GitHub Action |
@@ -41,6 +41,8 @@ cargo bloodrust bench --ci-cost         # adds the 4 CI-cost rows: target/ MB, c
 cargo bloodrust slim --json             # compile-time and target/ disk diagnosis for agents
 cargo bloodrust hot-audit --example kernel --symbol bloodrust_hot_   # panic/alloc/spill audit of machine code
 cargo bloodrust forge --example bench   # PGO + Fat LTO + native CPU (+ BOLT) receipts
+cargo bloodrust pgo --bin app --workload './target/release/app --bench' --dry-run   # lean 3-stage PGO plan
+cargo bloodrust arena --name hot_kernel --json   # Rust vs Blood kernel arena verdict
 cargo bloodrust recheck --dry-run       # git-diff-scoped surgical tests and oracle tests
 cargo bloodrust recheck                 # run only the impacted crates, filters and oracles
 cargo bloodrust autotune                # oracle-gated hill-climber over demo kernel knobs
