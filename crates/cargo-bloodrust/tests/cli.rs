@@ -1293,3 +1293,99 @@ fn ci_preset_apply_and_github_actions_snippet() {
     assert_code(&gha, 0);
     assert!(stdout(&gha).contains("cargo bloodrust cache"));
 }
+
+#[test]
+fn pgo_dry_run_lists_three_stages_without_building() {
+    let project = Project::new("pgo-dry");
+    project
+        .write("Cargo.toml", MANIFEST)
+        .write("src/main.rs", "fn main() {}\n");
+
+    let out = project.run(&["pgo", "--path", ".", "--bin", "fixture", "--dry-run"]);
+    assert_code(&out, 0);
+    let text = stdout(&out);
+    assert!(text.contains("pgo plan (dry-run)"), "{text}");
+    assert!(text.contains("1. instrument:"), "{text}");
+    assert!(text.contains("2. profile:"), "{text}");
+    assert!(text.contains("3. pgo-release:"), "{text}");
+    assert!(text.contains("-Cprofile-generate="), "{text}");
+    assert!(text.contains("-Cprofile-use="), "{text}");
+    assert!(text.contains("target-cpu=native"), "{text}");
+    assert!(!project.0.join("target").exists(), "dry-run must not create target/");
+
+    let json_out = project.run(&["pgo", "--bin", "fixture", "--dry-run", "--json", "--bolt"]);
+    assert_code(&json_out, 0);
+    let json = stdout(&json_out);
+    assert_valid_json(&json);
+    assert!(json.contains("\"schema\":\"bloodrust-pgo-plan/v1\""), "{json}");
+    assert!(json.contains("\"stages\":["), "{json}");
+
+    let missing_target = project.run(&["pgo", "--path", ".", "--dry-run"]);
+    assert_code(&missing_target, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn arena_compares_rust_and_blood_commands_with_json_receipt() {
+    let project = Project::new("arena-cli");
+    project.write("Cargo.toml", MANIFEST);
+    let rust_cmd = "sh -c 'printf \"bloodrust-ns-per-item: 200\\nout\\n\"'";
+    let blood_cmd = "sh -c 'printf \"bloodrust-ns-per-item: 100\\nout\\n\"'";
+    let out = project.run(&[
+        "arena",
+        "--cmd-rust",
+        rust_cmd,
+        "--cmd-blood",
+        blood_cmd,
+        "--oracle-check",
+        "exit-code",
+        "--iterations",
+        "3",
+        "--warmup",
+        "0",
+        "--json",
+    ]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert_valid_json(&json);
+    assert!(json.contains("\"schema\":\"bloodrust-arena/v1\""), "{json}");
+    assert!(json.contains("\"verdict\":\"ship_blood\""), "{json}");
+    assert!(json.contains("\"parity_ok\":true"), "{json}");
+}
+
+#[cfg(unix)]
+#[test]
+fn arena_parity_failure_exits_non_zero() {
+    let project = Project::new("arena-fail");
+    project.write("Cargo.toml", MANIFEST);
+    let out = project.run(&[
+        "arena",
+        "--cmd-rust",
+        "sh -c 'echo rust'",
+        "--cmd-blood",
+        "sh -c 'echo blood'",
+        "--oracle-check",
+        "stdout",
+        "--json",
+    ]);
+    assert_code(&out, 1);
+    let json = stdout(&out);
+    assert!(json.contains("\"verdict\":\"parity_failed\""), "{json}");
+}
+
+#[cfg(unix)]
+#[test]
+fn arena_loads_named_section_from_bloodrust_toml() {
+    let project = Project::new("arena-cfg");
+    project
+        .write("Cargo.toml", MANIFEST)
+        .write(
+            "bloodrust.toml",
+            "[arena.echo]\nrust_cmd = \"sh -c 'echo same'\"\nblood_cmd = \"sh -c 'echo same'\"\noracle_check = \"stdout\"\niterations = 2\nwarmup = 0\n",
+        );
+    let out = project.run(&["arena", "--name", "echo", "--json"]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert!(json.contains("\"name\":\"echo\""), "{json}");
+    assert!(json.contains("\"parity_ok\":true"), "{json}");
+}

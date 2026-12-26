@@ -44,6 +44,35 @@ Optional diagnostics:
 - `cargo bloodrust hot-audit` — panic/alloc/spill on hot symbols.
 - `cargo bloodrust cache-audit --strict --json` — likely false sharing in structs.
 - `cargo bloodrust autotune --json` — oracle-gated knob search on the demo kernel only.
+- `cargo bloodrust pgo --bin APP --workload '...' --dry-run --json` — three-stage PGO + optional BOLT pipeline plan/receipt (`bloodrust-pgo/v1`).
+- `cargo bloodrust arena --json` — head-to-head Rust vs Blood kernels with parity oracle and `ship_blood` / `ship_rust` verdict (`bloodrust-arena/v1`). Configure `[arena.NAME]` in `bloodrust.toml` or pass `--cmd-rust` / `--cmd-blood`.
+
+## Bare-metal release path (PGO)
+
+```sh
+cargo bloodrust pgo --bin my_app --workload '{bin} --smoke' --bolt --json
+cargo bloodrust pgo --bin my_app --profile bloodrust --no-native --dry-run
+```
+
+Requires `llvm-profdata` (`rustup component add llvm-tools-preview`). `--bolt` skips cleanly when `llvm-bolt` or `perf` are missing.
+
+## Kernel arena (Rust vs Blood)
+
+```toml
+[arena.hot_kernel]
+rust_cmd = "target/release/app --kernel rust"
+blood_cmd = "target/release/app --kernel blood --features blood-kernels"
+oracle_check = "stdout"   # stdout | exit-code | hash | custom shell oracle
+iterations = 7
+warmup = 2
+min_speedup_pct = 5
+```
+
+```sh
+cargo bloodrust arena --name hot_kernel --json
+```
+
+Exit code 1 on `parity_failed`; JSON reports median/p95/min ns and `speedup_rust_over_blood`.
 
 ## Typical agent loop
 
