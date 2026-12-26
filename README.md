@@ -14,6 +14,19 @@ subcommand that enforces budgets, a GitHub Action and an AI agent plugin.
 | `action/` | `bloodrust-gate` composite GitHub Action |
 | `plugin/` | `/bloodrust` skill, `verify.md` template and pre-PR hook |
 
+## Verified release receipts
+
+Headline receipts from each release, measured on pepe-thinkpad (x86_64 Linux
+6.12.94, shared host, wall-clock timings). Details and commands are in the
+sections linked below.
+
+| Release | What landed | Verified receipt |
+| --- | --- | --- |
+| [`v0.1.3`](#compile-time-and-target-disk-hill-climbing) | `slim` + Cranelift dev-loop | stripped native binary 989,432 bytes (~989 KB); Cranelift dev 1-line rebuild 1.896 s vs 9.849 s (5.2x faster); cold release 3.849 s; release 1-line rebuild 3.444 s; `target/` 84.983 MB |
+| [`v0.2.0`](#machine-code-hot-audit) | `hot-audit` + `forge` | `hot-audit` catches 8 `panic_bounds_check` calls on the naive kernel and passes the oracle-verified kernel with 0 panics / 0 allocs / 0 spills / 0 B frame; `forge` PGO + Fat LTO + native cuts binary size -21.5% (478,136 -> 375,424 bytes) and runs 1.129x (~1.13x) faster (56.416 ms -> 49.990 ms) |
+| [`v0.3.0`](#diff-scoped-rechecks) | `recheck` + `autotune` | `recheck` runs 6/6 impacted tests + oracle targets in <500 ms (493.612 ms with `cargo-nextest` `--json`, 368.985 ms with `cargo test` `--json`); `autotune` hill-climbs 16 oracle-verified trials (0 mismatches, `--miri` pass) for 3.008x (4.256 -> 1.415 ns/op) to 4.372x (6.379 -> 1.459 ns/op) speedup |
+| [`v0.4.0`](#v040-zero-syscall-primitives-cache-audit-and-bloodrust-jit) | SPSC ring, hugepage memory, `io_uring`, `cache-audit`, `bloodrust-jit` | `bloodrust-jit` native x86_64 predicates run 2.64x to 3.23x faster than the interpreter (13.617 / 12.942 / 4.244 ns/row vs 35.895 / 35.208 / 13.688), 0 mismatches over 800 oracle batches; `cache-audit --strict` fails the naive false-sharing fixture (exit 1) and passes the padded one (exit 0); hugepage buffer backed by 2 MiB `AnonHugePages`; `io_uring` SQPOLL active with registered-buffer round trip matching the `std` oracle; SPSC ring 44.32 ns/item vs `Mutex<VecDeque>` 188.22 ns/item |
+
 ## Quickstart
 
 ```sh
@@ -574,7 +587,12 @@ unavailable because `perf_event_paranoid = 3`):
 
 In this unbatched ping-pong workload the SPSC ring is slower than
 `std::sync::mpsc` and faster than the mutex queue; the numbers are reported as
-measured.
+measured. A release verification rerun on the same shared host (load average
+about 19 to 29) measured the SPSC ring at 27.47 to 60.26 ns/item,
+`std::sync::mpsc` at 31.14 to 45.57 ns/item and the mutex queue at 261.81 to
+395.63 ns/item. The SPSC ring stayed well ahead of the mutex queue, while its
+order against `std::sync::mpsc` changed between runs, so no win over
+`std::sync::mpsc` is claimed.
 
 ### `bloodrust::mem`: aligned and hugepage-backed buffers
 
@@ -678,6 +696,10 @@ median of 5 compilations):
 | `evm_log_filter` | native-x86_64 | 13.688 | 4.244 | 3.23x | 9.76 |
 
 All three outputs matched the interpreter bit-for-bit (oracle mismatches: 0).
+
+A release verification rerun on the same shared host kept every speedup above
+2.7x with 0 oracle mismatches: 2.81x to 2.92x for `sql_range_and`, 2.99x to
+3.05x for `sql_or_not` and 2.77x to 4.68x for `evm_log_filter`.
 
 ## Agent plugin
 
