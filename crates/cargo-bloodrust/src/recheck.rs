@@ -810,7 +810,7 @@ proc-macro = true
 syn = { version = \"2\", features = [\"derive\", \"parsing\"] }
 quote = \"1\"
 serde = { version = \"1\", features = [\"derive\"] }
-tokio = { version = \"1\", features = [\"macros\", \"rt-multi-thread\"] }
+tokio = { version = \"=1.53.1\", features = [\"macros\", \"rt-multi-thread\"] }
 ";
     let heavy_lib = "\
 //! Isolated leaf crate: every heavy proc-macro dependency lives here so edits
