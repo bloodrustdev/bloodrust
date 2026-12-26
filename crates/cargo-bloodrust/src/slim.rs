@@ -15,7 +15,7 @@ use crate::config::{self, Config};
 use crate::exec::{round3, run_shell_env};
 use crate::json::Json;
 use crate::toml::{self, Table, Value};
-use crate::util::{human_bytes, probe, rustc_version};
+use crate::util::{human_bytes, rustc_version};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -167,20 +167,42 @@ pub fn cranelift_from_probes(nightly: bool, component_installed: bool, backend_p
     }
 }
 
+/// Like [`crate::util::probe`], but never lets rustup auto-install a missing
+/// toolchain: a diagnosis command must not download nightly as a side effect,
+/// and an install racing with parallel probes would make results unstable.
+fn probe_no_install(program: &str, args: &[&str]) -> Option<String> {
+    let output = Command::new(program)
+        .args(args)
+        .env("RUSTUP_AUTO_INSTALL", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
 /// Probes for a nightly toolchain with the Cranelift codegen backend.
 pub fn probe_cranelift() -> CraneliftCapability {
-    let nightly = probe("rustc", &["+nightly", "--version"], None).is_some()
-        || probe("rustup", &["run", "nightly", "rustc", "--version"], None).is_some();
-    let component = probe(
+    let nightly = probe_no_install("rustc", &["+nightly", "--version"]).is_some()
+        || probe_no_install("rustup", &["run", "nightly", "rustc", "--version"]).is_some();
+    let component = probe_no_install(
         "rustup",
         &["component", "list", "--installed", "--toolchain", "nightly"],
-        None,
     )
     .is_some_and(|out| {
         out.lines()
             .any(|line| line.trim().starts_with("rustc-codegen-cranelift"))
     });
-    let backend_ok = probe("rustc", &["+nightly", "-Zcodegen-backend=cranelift", "-vV"], None).is_some();
+    let backend_ok = probe_no_install("rustc", &["+nightly", "-Zcodegen-backend=cranelift", "-vV"]).is_some();
     cranelift_from_probes(nightly, component, backend_ok)
 }
 
@@ -1391,7 +1413,7 @@ pub fn render_cranelift_dev_script(cranelift_available: bool, fallback_linker: O
          # Detected: {detected}\n\
          # Install hint: {CRANELIFT_INSTALL_HINT}\n\
          set -eu\n\
-         if command -v rustc >/dev/null 2>&1 && rustc +nightly -Zcodegen-backend=cranelift -vV >/dev/null 2>&1; then\n\
+         if command -v rustc >/dev/null 2>&1 && RUSTUP_AUTO_INSTALL=0 rustc +nightly -Zcodegen-backend=cranelift -vV >/dev/null 2>&1; then\n\
            exec cargo +nightly build --config 'unstable.codegen-backend=true' --config 'profile.dev.codegen-backend=\"cranelift\"' \"$@\"\n\
          fi\n\
          exec cargo build \"$@\"\n"
