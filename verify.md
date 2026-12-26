@@ -21,6 +21,12 @@ cargo +nightly miri test -p bloodrust --lib
 ./target/release/cargo-bloodrust hot-audit --package bloodrust --example hot_kernel --symbol bloodrust_hot_sum_unchecked --json
 ./target/release/cargo-bloodrust forge --package bloodrust --example forge_bench --dry-run
 ./target/release/cargo-bloodrust forge --package bloodrust --example forge_bench --runs 5
+./target/release/cargo-bloodrust recheck --dry-run
+./target/release/cargo-bloodrust recheck --json
+./target/release/cargo-bloodrust recheck --split-template
+./target/release/cargo-bloodrust autotune --dry-run
+./target/release/cargo-bloodrust autotune --json
+./target/release/cargo-bloodrust autotune --miri
 ```
 
 With Blood v0.0.22 installed, also verify the static link and the hybrid gate:

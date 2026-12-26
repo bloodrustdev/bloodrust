@@ -8,7 +8,7 @@ subcommand that enforces budgets, a GitHub Action and an AI agent plugin.
 | Part | What it does |
 | --- | --- |
 | `crates/bloodrust` | `BumpArena`, zero-copy byte helpers, `verified_unsafe!`, differential oracle and state-machine runners, `blood_ffi` bridge |
-| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit`, `bench`, `slim` (alias `compile-audit`), `hot-audit` and `forge`, with JSON and proof output |
+| `crates/cargo-bloodrust` | `cargo bloodrust init`, `audit`, `bench`, `slim` (alias `compile-audit`), `hot-audit`, `forge`, `recheck` and `autotune`, with JSON and proof output |
 | `examples/evm-log-hybrid` | ERC-20 `Transfer` decoder in Rust and Blood with a differential oracle |
 | `action/` | `bloodrust-gate` composite GitHub Action |
 | `plugin/` | `/bloodrust` skill, `verify.md` template and pre-PR hook |
@@ -26,6 +26,9 @@ cargo bloodrust bench --ci-cost         # adds the 4 CI-cost rows: target/ MB, c
 cargo bloodrust slim --json             # compile-time and target/ disk diagnosis for agents
 cargo bloodrust hot-audit --example kernel --symbol bloodrust_hot_   # panic/alloc/spill audit of machine code
 cargo bloodrust forge --example bench   # PGO + Fat LTO + native CPU (+ BOLT) receipts
+cargo bloodrust recheck --dry-run       # git-diff-scoped surgical tests and oracle tests
+cargo bloodrust recheck                 # run only the impacted crates, filters and oracles
+cargo bloodrust autotune                # oracle-gated hill-climber over demo kernel knobs
 ```
 
 A check with no configured command is reported as SKIP, not as a failure, so
@@ -309,6 +312,230 @@ A second run on the same machine gave baseline 57.488 ms, PGO 50.060 ms
 (1.148x) and the same binary sizes, which shows the timing noise on the shared
 host. The binary shrank by 102712 bytes in both runs. BOLT was not measured
 because `llvm-bolt` is not installed.
+
+## Diff-scoped rechecks
+
+`cargo bloodrust recheck` inspects the git diff (unstaged plus staged changes,
+plus untracked `.rs` files; `--base REV` compares the working tree against a
+revision instead), maps every changed Rust file to the workspace crate that
+owns it, and expands that to the owning crate plus workspace crates that depend
+on it transitively. Changed `fn`, `mod`, `struct`, `enum`, `trait`, `type`,
+`const`, `static` items and the module or file stem become test-name filters
+for the owning crate; reverse dependents run their full test suite. Every
+integration test target that is a differential oracle test (name or contents
+mention oracle, or it uses the `bloodrust` oracle harness) in a touched crate
+runs in full. If the diff touches a workspace-wide file (`Cargo.toml`,
+`Cargo.lock`, any `build.rs`, `.cargo/config*`), the selection falls back to
+the whole workspace test suite and says so.
+
+```sh
+cargo bloodrust recheck --dry-run              # print the planned selection, run nothing
+cargo bloodrust recheck                        # run the selected tests
+cargo bloodrust recheck --json                 # one compact bloodrust-recheck/v1 object
+cargo bloodrust recheck --base origin/main     # compare against a revision
+cargo bloodrust recheck --runner cargo         # force cargo test even if nextest exists
+cargo bloodrust recheck --split-template       # workspace split template on stdout
+cargo bloodrust recheck --split-template --split-dir /tmp/split-template
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--path DIR` | Workspace directory (default: `.`) |
+| `--base REV` | Compare against `REV` instead of `HEAD` |
+| `--runner NAME` | `auto` (default), `nextest` or `cargo`; explicit `nextest` fails clearly if missing |
+| `--json` | Emit one compact JSON object on stdout with schema `bloodrust-recheck/v1`: `changed_files`, `impacted_crates`, `selected_tests` (`mode`, `reason`, `runs` with package/target/filters, flattened `targets` and `filters`), `commands`, `runner`, `elapsed_ms`, `passed`, `failed`, `verdict` |
+| `--dry-run` | Print files, crates, filters, runner and planned commands without building or running tests |
+| `--split-template` | Print the proc-macro/heavy-dependency split template (`--- file: PATH ---` blocks) |
+| `--split-dir DIR` | With `--split-template`, write the template files under `DIR`; never edits the workspace otherwise |
+
+Runner selection: when `cargo-nextest` is on `PATH`, recheck runs
+`cargo nextest run` (filtered runs pass `--no-tests=pass` so a filter that
+matches no test is not a failure); when it is absent it falls back
+automatically to `cargo test --no-fail-fast`, and the output reports which
+runner was used. Filtered `cargo test` runs one invocation per distinct filter;
+counts are parsed from nextest summary lines or `test result:` lines. Exit code
+is 0 on pass, 1 on test failure, 2 on usage errors. A diff with no Rust changes
+selects nothing and passes.
+
+The split template separates `syn`, `quote`, `serde` and `tokio` into an
+isolated leaf `heavy-macros` proc-macro crate with a main `app` crate that
+depends on it only through a derive macro, so normal edits to `app` never
+recompile those dependencies. It is a valid Cargo workspace laid out for MSRV
+1.81 and consists of `Cargo.toml`, `.cargo/config.toml`,
+`heavy-macros/Cargo.toml`, `heavy-macros/src/lib.rs`, `app/Cargo.toml` and
+`app/src/lib.rs`.
+
+Receipts measured on 2026-12-26 on pepe-thinkpad (Intel i9-13980HX, Linux
+6.12.94 x86-64), rustc 1.100.0, cargo 1.100.0, `cargo-nextest` 0.9.152 at
+`/home/grokbot/.cargo/bin/cargo-nextest`, in a working tree with one real edit
+(a new `pub fn knob_count()` added to
+`crates/bloodrust/examples/autotune_kernel/kernels.rs`):
+
+```text
+$ cargo bloodrust recheck --dry-run
+recheck plan
+path: /home/grokbot/workspace/bloodrust-v030/.
+changed files: 1
+  crates/bloodrust/examples/autotune_kernel/kernels.rs
+impacted crates: 2
+  bloodrust
+  evm-log-hybrid
+runner: nextest
+selected tests:
+  cargo 'nextest' 'run' '-p' 'bloodrust' '-E' 'test(/knob_count|kernels|autotune_kernel/)' '--no-tests=pass'
+  cargo 'nextest' 'run' '-p' 'bloodrust' '--test' 'autotune_kernel_oracle'
+  cargo 'nextest' 'run' '-p' 'bloodrust' '--test' 'hot_kernel_oracle'
+  cargo 'nextest' 'run' '-p' 'evm-log-hybrid'
+
+$ cargo bloodrust recheck
+recheck result
+changed files: 1
+  crates/bloodrust/examples/autotune_kernel/kernels.rs
+impacted crates: bloodrust, evm-log-hybrid
+runner: nextest
+passed: 6
+failed: 0
+elapsed_ms: 788.339
+verdict: pass
+```
+
+Fallback with `cargo-nextest` absent from `PATH` (invoked with the installed
+stable toolchain's `cargo` on `PATH` and `RUSTC_WRAPPER` unset so the toolchain
+plus system tools were reachable without `~/.cargo/bin`):
+
+```text
+$ cargo bloodrust recheck
+recheck result
+changed files: 1
+  crates/bloodrust/examples/autotune_kernel/kernels.rs
+impacted crates: bloodrust, evm-log-hybrid
+runner: cargo
+passed: 6
+failed: 0
+elapsed_ms: 328.708
+verdict: pass
+```
+
+The `--json` run with nextest present reported the same selection with
+`"runner":"nextest"`, `"passed":6`, `"failed":0`, `"verdict":"pass"` and
+`"elapsed_ms":469.606`; the fallback JSON run reported `"runner":"cargo"`.
+The 329 to 788 ms spans four nextest invocations or six `cargo test`
+invocations on a shared host.
+
+## Oracle-gated kernel autotuning
+
+`cargo bloodrust autotune` hill-climbs the built-in demo kernel in
+`crates/bloodrust/examples/autotune_kernel/` (`kernels.rs` and `main.rs`, with
+its differential test in `crates/bloodrust/tests/autotune_kernel_oracle.rs`).
+The kernel is parameterized by unroll factor, chunk width, branchless versus
+branching mix, and SoA versus AoS layout, and has a simple scalar reference
+implementation used as the differential oracle.
+
+```sh
+cargo bloodrust autotune                                      # default 16-candidate space
+cargo bloodrust autotune --knobs 'unroll=1,4;chunk=1,4;branchless=false,true;layout=aos,soa'
+cargo bloodrust autotune --runs 7 --json                      # median of 7 runs, JSON receipt
+cargo bloodrust autotune --dry-run                            # plan only, builds nothing
+cargo bloodrust autotune --miri                               # gate the winner under Miri
+```
+
+| Flag | What it does |
+| --- | --- |
+| `--path DIR` | Workspace directory (default: `.`) |
+| `--knobs SPEC` | Knob spec `name=v1,v2;name2=v1,v2` (also newline separated). Supported knobs: `unroll` in 1,2,4,8; `chunk` in 1..=1024; `branchless` true/false; `layout` aos/soa. Default: `unroll=1,4;chunk=1,4;branchless=false,true;layout=aos,soa` |
+| `--runs N` | Timing runs per candidate, median reported (default: 5); the same method is used for the baseline and every candidate |
+| `--json` | One compact `bloodrust-autotune/v1` object: `knob_space`, `runs`, `timing_method`, `perf_counters` (counters and computed `ipc`, or an honest unavailability string), `miri`, `baseline`, `trials` (knobs, oracle status, mismatches, `ns_per_op`, samples, speedup vs baseline, status, perf), `winner`, `verdict` |
+| `--dry-run` | Print knob space, trial count, runs, oracle/Miri gate state, perf availability and planned commands without building or running the search |
+| `--miri` | Require `cargo +nightly miri`; gate the winning candidate with `--tiny --oracle` under Miri and report pass/fail in text and JSON. Fails clearly when Miri is unavailable |
+
+The hill-climber tries the baseline (first knob combination) and then every
+other candidate in knob order. Each candidate first runs the differential
+oracle; a candidate with any mismatch (or a non-zero oracle exit) is listed as
+`oracle-rejected` with its mismatch count and is never timed or accepted. A
+surviving candidate is timed as the median of `--runs` process runs; the
+harness measures its kernel loop with a monotonic clock and prints `ops`,
+`elapsed_ns` and `oracle_mismatches`, and a bench run that reports a mismatch
+is also rejected. A candidate becomes the new best only when its median ns/op
+is more than 1% faster than the current best; otherwise it is marked `kept`.
+A failing baseline aborts the search because no candidate can be trusted.
+
+Timing falls back honestly when hardware counters are not available. Autotune
+requests `instructions`, `cycles`, `LLC-load-misses`,
+`L1-dcache-load-misses`, `branch-misses` and `dTLB-load-misses` from
+`perf stat -x,` and computes IPC from instructions and cycles. It decides
+availability from perf's own output and `/proc/sys/kernel/perf_event_paranoid`:
+permission errors, `<not supported>` and `<not counted>` are never turned into
+numbers. When counters are blocked or perf is missing, `perf_counters` is an
+unavailability string such as `unavailable (perf_event_paranoid=3)` and the
+search still runs on measured monotonic wall-clock ns/op.
+
+Receipts measured on 2026-12-26 on pepe-thinkpad (Intel i9-13980HX, Linux
+6.12.94 x86-64), rustc/cargo 1.100.0, `perf` 6.12.111 at `/usr/bin/perf` with
+`kernel.perf_event_paranoid = 3` (hardware counters blocked for this user), and
+Miri 0.1.0 on the installed nightly toolchain. Dry-run output:
+
+```text
+$ cargo bloodrust autotune --dry-run
+autotune plan (dry-run)
+path: /home/grokbot/workspace/bloodrust-v030/.
+harness: cargo build --release -p bloodrust --example autotune_kernel
+knob space:
+  unroll = [1, 4]
+  chunk = [1, 4]
+  branchless = [false, true]
+  layout = [aos, soa]
+trials: 16 (1 baseline + 15 candidates), runs per trial: 5
+oracle gate: differential oracle on every candidate before timing
+miri gate: off (pass --miri to gate the winning candidate under cargo +nightly miri)
+perf counters: unavailable (perf_event_paranoid=3)
+timing: median of 5 runs per candidate, monotonic wall-clock ns/op
+commands:
+  cargo build --release -p bloodrust --example autotune_kernel
+  ...
+  <harness> --unroll 1 --chunk 1 --branchless false --layout aos --oracle
+  <harness> --unroll 1 --chunk 1 --branchless false --layout aos --bench  # x5
+```
+
+Real default-space leaderboard from `cargo bloodrust autotune` (no fabricated
+counters; the perf note is the detected reason):
+
+```text
+$ cargo bloodrust autotune
+autotune result
+runs per trial: 5 (median ns/op)
+acceptance: oracle pass and >1% faster than the current best
+perf counters: unavailable (perf_event_paranoid=3)
+leaderboard (sorted by ns/op, oracle-rejected trials last):
+trial knobs                                      oracle  miss      ns/op   speedup status
+15    unroll=4 chunk=4 branchless=true layout=soa pass       0      1.309    4.557x accepted
+13    unroll=4 chunk=4 branchless=false layout=soa pass       0      1.919    3.108x accepted
+7     unroll=1 chunk=4 branchless=true layout=soa pass       0      2.631    2.268x accepted
+5     unroll=1 chunk=4 branchless=false layout=soa pass       0      3.153    1.892x accepted
+9     unroll=4 chunk=1 branchless=false layout=soa pass       0      3.485    1.712x kept
+3     unroll=1 chunk=1 branchless=true layout=soa pass       0      3.629    1.644x accepted
+11    unroll=4 chunk=1 branchless=true layout=soa pass       0      4.028    1.481x kept
+1     unroll=1 chunk=1 branchless=false layout=soa pass       0      4.116    1.449x accepted
+6     unroll=1 chunk=4 branchless=true layout=aos pass       0      4.604    1.296x kept
+12    unroll=4 chunk=4 branchless=false layout=aos pass       0      4.765    1.252x kept
+4     unroll=1 chunk=4 branchless=false layout=aos pass       0      5.094    1.171x kept
+2     unroll=1 chunk=1 branchless=true layout=aos pass       0      5.465    1.092x kept
+14    unroll=4 chunk=4 branchless=true layout=aos pass       0      5.804    1.028x kept
+10    unroll=4 chunk=1 branchless=true layout=aos pass       0      5.835    1.022x kept
+0     unroll=1 chunk=1 branchless=false layout=aos pass       0      5.966    1.000x baseline
+8     unroll=4 chunk=1 branchless=false layout=aos pass       0      6.514    0.916x kept
+winner: trial 15 (unroll=4 chunk=4 branchless=true layout=soa) ns/op=1.309 speedup=4.557x
+verdict: pass
+```
+
+A separate `cargo bloodrust autotune --json` run on the same host reported
+baseline `ns_per_op` 4.191, winner trial 13 (`unroll=4 chunk=4 branchless=false
+layout=soa`) at 0.720 ns/op and 5.818x, `"perf_counters":"unavailable
+(perf_event_paranoid=3)"`, all 16 trials `"oracle":"pass"` with 0 mismatches,
+and `"verdict":"pass"`. The text and JSON runs are separate measurements, so
+the winning trial moves with host noise; treat ns/op as one shared machine's
+sample, not a guarantee. `cargo bloodrust autotune --miri` on the same host
+reported `miri: miri 0.1.0 (3839a756d1 2026-12-08) gate on winning candidate:
+pass` and `verdict: pass`.
 
 ## Agent plugin
 

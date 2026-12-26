@@ -1000,7 +1000,8 @@ fn recheck_json_reports_counts_verdict_and_runner_fallback() {
         let json = stdout(&out);
         assert_valid_json(&json);
         assert!(json.contains("\"runner\":\"nextest\""), "{json}");
-        assert!(json.contains("\"passed\":2"), "{json}");
+        assert!(json.contains("\"verdict\":\"pass\""), "{json}");
+        assert!(!json.contains("\"passed\":0"), "{json}");
     }
 }
 

@@ -153,13 +153,16 @@ pub fn extract_diff_items(diff: &str) -> Vec<String> {
         for window in tokens.windows(2) {
             if KEYWORDS.contains(&window[0]) {
                 let name = window[1];
+                let reserved = [
+                    "self", "pub", "use", "let", "mut", "impl", "for", "in", "where", "async", "unsafe", "extern",
+                    "crate", "fn", "mod", "struct", "enum", "trait", "type", "const", "static",
+                ];
                 if name.len() >= 2
-                    && name != "self"
+                    && !reserved.contains(&name)
                     && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                    && seen.insert(name.to_owned())
                 {
-                    if seen.insert(name.to_owned()) {
-                        out.push(name.to_owned());
-                    }
+                    out.push(name.to_owned());
                 }
             }
         }
@@ -197,7 +200,7 @@ fn parse_crate_manifest(root: &Path, rel_dir: &str) -> Option<(CrateInfo, bool)>
     Some((info, is_package))
 }
 
-fn walk_manifests(root: &Path, dir: &Path, rel: &str, out: &mut Vec<String>) {
+fn walk_manifests(dir: &Path, rel: &str, out: &mut Vec<String>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     let mut names: Vec<_> = entries.flatten().map(|entry| entry.path()).collect();
     names.sort();
@@ -213,7 +216,7 @@ fn walk_manifests(root: &Path, dir: &Path, rel: &str, out: &mut Vec<String>) {
                 } else {
                     format!("{rel}/{name}")
                 };
-                walk_manifests(root, &path, &child_rel, out);
+                walk_manifests(&path, &child_rel, out);
             }
         } else if file_name == "Cargo.toml" {
             out.push(rel.to_owned());
@@ -227,7 +230,7 @@ pub fn load_workspace(root: &Path) -> Result<WorkspaceModel, String> {
         return Err(format!("no Cargo.toml in {}", root.display()));
     }
     let mut dirs = Vec::new();
-    walk_manifests(root, root, "", &mut dirs);
+    walk_manifests(root, "", &mut dirs);
     let mut model = WorkspaceModel::default();
     for rel in dirs {
         let Some((info, is_package)) = parse_crate_manifest(root, &rel) else {
@@ -542,28 +545,42 @@ fn git_output(root: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+type DiscoveredChanges = (Vec<String>, String, BTreeMap<String, String>);
+
 /// Discovers changed files and the diff text for a workspace.
-pub fn discover_changes(
-    root: &Path,
-    base: Option<&str>,
-) -> Result<(Vec<String>, String, BTreeMap<String, String>), String> {
+pub fn discover_changes(root: &Path, base: Option<&str>) -> Result<DiscoveredChanges, String> {
     let inside = git_output(root, &["rev-parse", "--is-inside-work-tree"])?;
     if inside.trim() != "true" {
         return Err(format!("{} is not inside a git work tree", root.display()));
     }
     let mut paths: Vec<String> = Vec::new();
     let mut diff_text = String::new();
+    let mut tracked_rust: Vec<String> = Vec::new();
     if let Some(base) = base {
         let names = git_output(root, &["diff", "--name-only", base])?;
-        paths.extend(parse_git_paths(&names));
-        diff_text.push_str(&git_output(root, &["diff", "-U0", base])?);
+        let listed = parse_git_paths(&names);
+        paths.extend(listed.iter().cloned());
+        tracked_rust.extend(listed.into_iter().filter(|path| path.ends_with(".rs")));
+        for path in &tracked_rust {
+            diff_text.push_str(&git_output(root, &["diff", "-U0", base, "--", path])?);
+        }
     } else {
         let names = git_output(root, &["diff", "--name-only"])?;
-        paths.extend(parse_git_paths(&names));
-        diff_text.push_str(&git_output(root, &["diff", "-U0"])?);
+        let listed = parse_git_paths(&names);
+        paths.extend(listed.iter().cloned());
+        tracked_rust.extend(listed.into_iter().filter(|path| path.ends_with(".rs")));
         let staged_names = git_output(root, &["diff", "--cached", "--name-only"]).unwrap_or_default();
-        paths.extend(parse_git_paths(&staged_names));
-        diff_text.push_str(&git_output(root, &["diff", "-U0", "--cached"]).unwrap_or_default());
+        let staged = parse_git_paths(&staged_names);
+        paths.extend(staged.iter().cloned());
+        for path in staged.iter().filter(|path| path.ends_with(".rs")) {
+            if !tracked_rust.contains(path) {
+                tracked_rust.push(path.clone());
+            }
+        }
+        for path in &tracked_rust {
+            diff_text.push_str(&git_output(root, &["diff", "-U0", "--", path]).unwrap_or_default());
+            diff_text.push_str(&git_output(root, &["diff", "-U0", "--cached", "--", path]).unwrap_or_default());
+        }
     }
     let untracked_text = git_output(root, &["ls-files", "--others", "--exclude-standard"])?;
     let mut untracked: BTreeMap<String, String> = BTreeMap::new();
@@ -1261,7 +1278,7 @@ mod tests {
             "{:?}",
             core_run.filters
         );
-        assert!(core_run.filters.contains(&String::from("lib")) == false);
+        assert!(!core_run.filters.contains(&String::from("lib")));
     }
 
     #[test]

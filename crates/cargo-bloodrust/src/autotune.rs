@@ -74,7 +74,7 @@ impl KnobSpace {
         if trimmed.is_empty() {
             return Err(String::from("empty knob spec"));
         }
-        for part in trimmed.split(|c| c == ';' || c == '\n') {
+        for part in trimmed.split([';', '\n']) {
             let part = part.trim();
             if part.is_empty() {
                 continue;
@@ -739,6 +739,7 @@ fn print_plan(
 fn print_leaderboard(trials: &[Trial], winner: &Trial, runs: usize, perf_note: &str, miri_note: Option<&str>) {
     println!("autotune result");
     println!("runs per trial: {runs} (median ns/op)");
+    println!("acceptance: oracle pass and >1% faster than the current best");
     println!("perf counters: {perf_note}");
     if let Some(note) = miri_note {
         println!("miri: {note}");
@@ -751,10 +752,11 @@ fn print_leaderboard(trials: &[Trial], winner: &Trial, runs: usize, perf_note: &
         (None, None) => a.index.cmp(&b.index),
     });
     println!("leaderboard (sorted by ns/op, oracle-rejected trials last):");
-    println!(
+    let header = format!(
         "{:<5} {:<42} {:<7} {:>4} {:>10} {:>9} {}",
         "trial", "knobs", "oracle", "miss", "ns/op", "speedup", "status"
     );
+    println!("{header}");
     for trial in ordered {
         let ns = trial
             .ns_per_op
@@ -1079,14 +1081,12 @@ pub fn run(opts: &AutotuneOptions) -> i32 {
     } else {
         let perf_display = if perf_available {
             match baseline.perf.as_ref() {
-                Some(perf) => format!(
-                    "{}",
-                    perf.counters
-                        .iter()
-                        .map(|(name, value)| format!("{name}={value}"))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                ),
+                Some(perf) => perf
+                    .counters
+                    .iter()
+                    .map(|(name, value)| format!("{name}={value}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 None => String::from("available (no baseline counters parsed)"),
             }
         } else {
