@@ -14,6 +14,12 @@
 
 use std::fmt;
 
+pub mod pipeline;
+pub use pipeline::{
+    emit_pipeline_machine_code, interpret_pipeline, pipeline_hash, AggOp, AggValue, CompiledPipeline, Pipeline,
+    PipelineCache, PipelineResult, ProjOp,
+};
+
 /// A comparison operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CmpOp {
@@ -415,7 +421,7 @@ impl CompiledPredicate {
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", not(miri)))]
-mod native {
+pub(crate) mod native {
     use super::{CmpOp, Predicate};
     use core::sync::atomic::{compiler_fence, Ordering};
 
@@ -727,10 +733,69 @@ mod native {
         }
         Ok(JitCode { ptr, len: map_len })
     }
+
+    /// Executable code for a fused pipeline.
+    pub struct PipelineCode(JitCode);
+
+    impl PipelineCode {
+        /// Calls the generated `(columns, rows, out)` pipeline function.
+        // SAFETY: caller must pass validated column pointers with `rows`
+        // elements each and an `out` buffer of `2 * aggs.len()` `i64`s.
+        pub unsafe fn run(&self, columns: *const *const u8, rows: usize, out: *mut i64) {
+            type PipelineFn = unsafe extern "C" fn(*const *const u8, usize, *mut i64);
+            // SAFETY: the mapping holds a complete function emitted by
+            // `pipeline::pipeline_native::emit`, made read-execute before
+            // being exposed, with the System V signature
+            // `(const void *const *cols, size_t rows, int64_t *out)`.
+            let func: PipelineFn = unsafe { core::mem::transmute::<*mut u8, PipelineFn>(self.0.ptr) };
+            // SAFETY: the caller validated column kinds, lengths and the
+            // output buffer capacity before calling.
+            unsafe { func(columns, rows, out) }
+        }
+    }
+
+    /// Byte machine code for a fused pipeline.
+    pub fn emit_pipeline(pipeline: &crate::pipeline::Pipeline) -> Result<Vec<u8>, String> {
+        crate::pipeline::pipeline_native::emit(pipeline)
+    }
+
+    /// Compiles a fused pipeline into executable memory, mapping pages W^X.
+    pub fn compile_pipeline(pipeline: &crate::pipeline::Pipeline) -> Result<PipelineCode, String> {
+        let bytes = emit_pipeline(pipeline)?;
+        install(&bytes).map(PipelineCode)
+    }
+
+    /// Maps `bytes` RW, copies them in, then switches the mapping to RX.
+    fn install(bytes: &[u8]) -> Result<JitCode, String> {
+        let map_len = (bytes.len().max(4096) + 4095) & !4095;
+        let ptr = match check(syscall6(
+            SYS_MMAP,
+            0,
+            map_len,
+            PROT_READ | PROT_WRITE,
+            MAP_PRIVATE | MAP_ANONYMOUS,
+            usize::MAX,
+            0,
+        )) {
+            Ok(ptr) => ptr as *mut u8,
+            Err(errno) => return Err(format!("mmap(RW) failed: errno {errno}")),
+        };
+        // SAFETY: the mapping is writable and at least `bytes.len()` bytes;
+        // we copy the emitted code once and immediately change protection.
+        unsafe {
+            core::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+            compiler_fence(Ordering::SeqCst);
+        }
+        if let Err(errno) = check(syscall3(SYS_MPROTECT, ptr as usize, map_len, PROT_READ | PROT_EXEC)) {
+            let _ = syscall3(SYS_MUNMAP, ptr as usize, map_len, 0);
+            return Err(format!("mprotect(RX) failed: errno {errno}"));
+        }
+        Ok(JitCode { ptr, len: map_len })
+    }
 }
 
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64", not(miri))))]
-mod native {
+pub(crate) mod native {
     use super::Predicate;
 
     /// Unavailable native backend stub; it holds no code.
@@ -760,6 +825,23 @@ mod native {
         } else {
             "unsupported architecture: native emission is implemented for x86_64"
         }
+    }
+
+    /// Unavailable native pipeline backend stub; it holds no code.
+    pub struct PipelineCode;
+
+    impl PipelineCode {
+        // SAFETY: the stub never dereferences its pointer arguments, so it
+        // is sound for any inputs.
+        pub unsafe fn run(&self, _columns: *const *const u8, _rows: usize, _out: *mut i64) {}
+    }
+
+    pub fn emit_pipeline(_pipeline: &crate::pipeline::Pipeline) -> Result<Vec<u8>, String> {
+        Err(String::from(unavailable_reason()))
+    }
+
+    pub fn compile_pipeline(_pipeline: &crate::pipeline::Pipeline) -> Result<PipelineCode, String> {
+        Err(String::from(unavailable_reason()))
     }
 }
 
