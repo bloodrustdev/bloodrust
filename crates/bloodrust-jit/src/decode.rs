@@ -140,7 +140,9 @@ pub fn interpret_decode(
         let base = rec * schema.stride;
         for (column, field) in schema.fields.iter().enumerate() {
             let start = base + field.offset;
-            out[column][rec] = read_field(&bytes[start..start + field.kind.width()], field.kind);
+            if let Some(slot) = out[column].get_mut(rec) {
+                *slot = read_field(&bytes[start..start + field.kind.width()], field.kind);
+            }
         }
     }
     Ok(records)
