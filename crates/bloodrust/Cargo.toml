@@ -10,3 +10,7 @@ keywords = ["arena", "fuzzing", "oracle", "performance", "no-bloat"]
 categories = ["development-tools", "data-structures", "no-std"]
 
 [dependencies]
+
+[features]
+default = ["uring-io"]
+uring-io = []

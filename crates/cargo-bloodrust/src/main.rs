@@ -19,6 +19,7 @@ mod hot_audit;
 mod init;
 mod json;
 mod kernel_arena;
+mod perf;
 mod pgo;
 mod query;
 mod recheck;
@@ -56,6 +57,7 @@ COMMANDS:
     arena    Rust vs Blood kernel arena with differential parity and timing verdict
     recheck  Git-diff-scoped surgical test and oracle runner
     autotune Measured hill-climber over kernel knobs gated on differential oracle parity
+    perf     Hardware-counter bottleneck profiler with the 3-number receipt and --json diagnosis
     query    Fast AST workspace inspection for coding agents (symbols, impls, callers, unsafe, deps)
     skill    Install the official bloodrust agent skill (alias: init-skill)
     cache    Multi-agent shared compile cache (sccache / shared target / tmpfs) status and apply
@@ -389,6 +391,29 @@ Options:
     --miri             Gate the winning candidate under cargo +nightly miri
 ";
 
+const PERF_HELP: &str = "\
+cargo bloodrust perf [--cmd CMD | --bin PATH [-- ARG...] | -- ARG...] [options]
+
+Runs a target command and prints the three-number bloodrust receipt:
+binary size (with a PIE + unwind-table + standard C ABI honesty check),
+peak RAM (max RSS), and execution speed (median and p95 wall time).
+On Linux, collects `perf stat` hardware counters when they are available
+and diagnoses bottlenecks (IPC, L1d/LLC miss rate, branch mispredict rate,
+syscall/context-switch pressure) with tags `memory-bound`, `branch-bound`,
+`compute-bound`, `syscall-bound` and `icache-bound`. Missing `perf` or a
+restrictive `perf_event_paranoid` is reported as unavailable; counters are
+never fabricated.
+
+Options:
+    --cmd CMD        Shell command to profile
+    --bin PATH       Binary to profile (honesty check uses this path)
+    --runs N         Timed runs, median and p95 reported (default: 5)
+    --warmup N       Untimed warmup runs (default: 1)
+    --path DIR       Working directory (default: .)
+    --json           Emit one compact bloodrust-perf/v1 object on stdout
+    --               Remaining arguments are the command argv
+";
+
 const SCORE_HELP: &str = "\
 cargo bloodrust score [--path DIR] [--json] [--svg PATH] [--min-score N]
 
@@ -461,6 +486,7 @@ fn dispatch(args: &[String]) -> i32 {
                     "arena" => print!("{ARENA_HELP}"),
                     "recheck" => print!("{RECHECK_HELP}"),
                     "autotune" => print!("{AUTOTUNE_HELP}"),
+                    "perf" => print!("{PERF_HELP}"),
                     "query" => print!("{QUERY_HELP}"),
                     "skill" | "init-skill" => print!("{SKILL_HELP}"),
                     "cache" => print!("{CACHE_HELP}"),
@@ -491,6 +517,7 @@ fn dispatch(args: &[String]) -> i32 {
         "arena" => run_arena(rest),
         "recheck" => run_recheck(rest),
         "autotune" => run_autotune(rest),
+        "perf" => run_perf(rest),
         "query" => query::run_query(rest),
         "skill" | "init-skill" => run_skill(rest),
         "cache" => run_cache(rest),
@@ -1156,6 +1183,62 @@ fn run_ci_preset(args: &[String]) -> i32 {
     ci_preset::run(&opts)
 }
 
+fn run_perf(args: &[String]) -> i32 {
+    let mut opts = perf::PerfOptions::default();
+    let mut reader = ArgReader::new(args);
+    let mut passthrough = false;
+    while let Some(arg) = reader.next() {
+        if passthrough {
+            opts.argv.push(arg.to_owned());
+            continue;
+        }
+        if arg == "--" {
+            passthrough = true;
+            continue;
+        }
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{PERF_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, PERF_HELP),
+            },
+            "--cmd" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.cmd = Some(value),
+                Err(err) => return usage_error(&err, PERF_HELP),
+            },
+            "--bin" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.bin = Some(PathBuf::from(value)),
+                Err(err) => return usage_error(&err, PERF_HELP),
+            },
+            "--runs" => match reader.value_for(flag, inline) {
+                Ok(value) => match value.parse::<usize>() {
+                    Ok(runs) if runs >= 1 => opts.runs = runs,
+                    _ => return usage_error("`--runs` must be a positive integer", PERF_HELP),
+                },
+                Err(err) => return usage_error(&err, PERF_HELP),
+            },
+            "--warmup" => match reader.value_for(flag, inline) {
+                Ok(value) => match value.parse::<usize>() {
+                    Ok(n) => opts.warmup = n,
+                    Err(_) => return usage_error("`--warmup` must be a non-negative integer", PERF_HELP),
+                },
+                Err(err) => return usage_error(&err, PERF_HELP),
+            },
+            "--json" => opts.json = true,
+            other if !other.starts_with('-') => opts.argv.push(other.to_owned()),
+            other => return usage_error(&format!("unknown option `{other}`"), PERF_HELP),
+        }
+    }
+    if opts.cmd.is_some() && opts.bin.is_some() {
+        return usage_error("use either `--cmd` or `--bin`, not both", PERF_HELP);
+    }
+    perf::run(&opts)
+}
+
 fn run_autotune(args: &[String]) -> i32 {
     let mut opts = autotune::AutotuneOptions::default();
     let mut reader = ArgReader::new(args);
@@ -1257,6 +1340,10 @@ mod tests {
         assert_eq!(dispatch(&["compile-audit".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["recheck".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["autotune".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["perf".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["perf".to_owned(), "--bogus".to_owned()]), 2);
+        assert_eq!(dispatch(&["perf".to_owned(), "--runs".to_owned(), "0".to_owned()]), 2);
+        assert_eq!(dispatch(&["perf".to_owned()]), 2);
         assert_eq!(dispatch(&["recheck".to_owned(), "--bogus".to_owned()]), 2);
         assert_eq!(
             dispatch(&["recheck".to_owned(), "--runner".to_owned(), "nope".to_owned()]),

@@ -19,6 +19,11 @@ comments and oversize artifacts are errors.
 against a stored baseline needs stable hardware, which shared CI runners do not
 provide. Set time budgets with headroom.
 
+**Honest perf receipts.** `cargo bloodrust perf` reports binary size, peak RSS
+and wall time even when `perf` is missing. Hardware counters are included only
+when `perf stat` actually produced them. The honesty check requires PIE, unwind
+tables and the standard C ABI; those are never dropped to improve a number.
+
 **Safe arena API.** `alloc_bytes` takes `&mut self`, so the borrow checker stops
 a grow or reset while an allocation is alive. The cost is one live allocation at
 a time.

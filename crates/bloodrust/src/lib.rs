@@ -13,6 +13,8 @@
 //! - [`spsc`]: cache-line-padded lock-free SPSC ring and `CachePadded<T>`.
 //! - [`mem`]: page-aligned buffers and an opt-in Linux hugepage hint.
 //! - [`uring`]: minimal Linux io_uring helper with SQPOLL and fixed buffers.
+//! - [`io`]: zero-copy `mmap` plus `madvise` sequential reads, with optional
+//!   `io_uring` batched reads into aligned buffers.
 //! - [`reuse`]: Perceus/Roc-style `ReuseVec` and `UniqueBuffer` that transform
 //!   uniquely owned buffers inside their existing allocation.
 //! - [`region`]: `RequestRegion`, a scoped per-request bump region with O(1)
@@ -29,6 +31,7 @@
 pub mod arena;
 pub mod blood_ffi;
 pub mod bytes;
+pub mod io;
 mod macros;
 pub mod mem;
 pub mod oracle;
@@ -54,6 +57,7 @@ pub use state_machine::{run_state_machine, StateMachine, StateMachineFailure};
 pub mod prelude {
     pub use crate::arena::BumpArena;
     pub use crate::bytes::{hex_decode_into, hex_encode_into, u64_le, u64_le_at, u64_le_unchecked, HexError, StackBuf};
+    pub use crate::io::{read_sequential, MappedFile, SequentialRead};
     pub use crate::mem::{AlignedBuffer, MemError, HUGEPAGE_SIZE};
     pub use crate::oracle::{assert_oracle_parity, fuzz_against_oracle, SeededRng};
     pub use crate::region::RequestRegion;

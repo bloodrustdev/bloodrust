@@ -10,6 +10,7 @@ Options take a value as `--flag value` or `--flag=value`.
 | `init` | `--dir PATH`, `--dry-run`, `--force`, `--cranelift`, `--minimal-debug`, `--wasm`, `--write-profiles` |
 | `audit` | `--dir PATH`, `--json`, `--strict` |
 | `bench` | `--config PATH`, `--json OUT`, `--markdown OUT`, `--runs N`, `--vs-blood`, `--ci-cost` |
+| `perf` | `--cmd CMD`, `--bin PATH`, `--runs N`, `--warmup N`, `--path DIR`, `--json`, `-- ARG...` |
 
 Exit codes:
 
