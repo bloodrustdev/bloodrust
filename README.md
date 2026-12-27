@@ -62,7 +62,7 @@ cargo bloodrust card --before before.json --after after.json --svg card.svg
 
 | Pillar | What you get |
 | --- | --- |
-| **Dev loop** | Cranelift when nightly supports it, `wild` / `mold` / `lld` fast linker (auto-detected with graceful fallback), minimal dev debug info |
+| **Dev loop** | Cranelift when nightly supports it, `bald` / `wild` / `mold` / `lld` fast linker (auto-detected with graceful fallback), minimal dev debug info |
 | **Release loop** | Thin LTO, `codegen-units = 1`, `target-cpu=native`, `bloodrust` profile wired for `cargo bloodrust pgo` |
 | **Agent-trust gates** | `cargo bloodrust gate --json`: unsafe/`// SAFETY:` audit, `[oracle]` command, Miri when installed |
 | **Optional Blood C-FFI hot kernels** | `blood_ffi` bridge, `cargo bloodrust arena`, and hybrid examples (Rust oracle + Blood kernels) |
@@ -246,9 +246,27 @@ cargo bloodrust compile-audit --path . --json         # alias for slim
 | `--measure` | Reuse the `ci_cost` machinery for the 4-row receipt plus the stripped release binary size; with `--apply`, measure before and after and print exact deltas. Edited source files are restored byte for byte |
 | `--cranelift-dev` | Emit `.cargo/bloodrust-dev.sh`, which uses nightly Cranelift for `[profile.dev]` when installed and falls back to stable `cargo build`; `--preset dev-fast` is an alias |
 
+### bald linker (Linux)
+
+When `bald` is on `PATH`, `cargo bloodrust init` and `cargo bloodrust slim --apply`
+prefer it over `wild`, `mold` and `lld` on Linux. gcc rejects `-fuse-ld=bald`, and
+rustc passes `-fuse-ld=lld` for its bundled linker, so bloodrust writes an
+executable shim at `.cargo/bloodrust-bald/ld.bfd` that runs `bald` from `PATH`,
+and configures:
+
+```toml
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-B.cargo/bloodrust-bald", "-C", "link-arg=-fuse-ld=bfd"]
+```
+
+This works with the default `cc` driver on Rust 1.81 and newer, with no clang
+required. Commit `.cargo/bloodrust-bald/ld.bfd` together with the config. If
+`bald` is not installed, the previous order (`wild` > `mold` > `lld`) applies and
+no shim is written. On macOS and Windows, bald is not auto-selected.
+
 What it looks for: heavy proc-macro crates in `Cargo.lock`, full debug info in
-`[profile.dev]` or `[profile.dev.package."*"]`, linker choice (`wild` > `mold` >
-`lld`, and `--apply` only configures an installed linker), the Cranelift dev
+`[profile.dev]` or `[profile.dev.package."*"]`, linker choice (`bald` > `wild` > `mold` >
+`lld` on Linux, and `--apply` only configures an installed linker), the Cranelift dev
 backend, `codegen-units`, `split-debuginfo`, `incremental` and `strip` settings,
 duplicate crate versions, full/derive feature flags, unshared
 `CARGO_TARGET_DIR` across sibling workspaces, and `sccache` / `RUSTC_WRAPPER`

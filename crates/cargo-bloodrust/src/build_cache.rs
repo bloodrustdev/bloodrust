@@ -484,6 +484,12 @@ pub fn merge_cache_snippet(existing: &str, snippet: &str) -> String {
 pub fn ci_fast_release_linker_rustflags() -> Option<Vec<String>> {
     let linkers = detect_linkers();
     let name = pick_linker(&linkers)?;
+    if name == "bald" {
+        // The bald shim lives in the project; CI presets stay on PATH linkers.
+        let fallback = crate::slim::LinkerSet { bald: false, ..linkers };
+        let name = pick_linker(&fallback)?;
+        return Some(vec![String::from("-C"), format!("link-arg=-fuse-ld={name}")]);
+    }
     Some(vec![String::from("-C"), format!("link-arg=-fuse-ld={name}")])
 }
 
