@@ -13,7 +13,7 @@ a measurement is not a result.
 
 - Run `cargo bloodrust init --dry-run`, then `init` if the project has no `bloodrust.toml`.
 - Set the `[build]`, `[artifacts]`, `[bench]` and `[oracle]` commands and record a baseline with `cargo bloodrust bench --json baseline.json`.
-- Find what costs: `cargo build --timings`, `cargo tree -e features`, `cargo bloat` if installed, and a sampling profiler for run time.
+- Find what costs: `cargo bloodrust perf --json -- <workload>`, `cargo build --timings`, `cargo tree -e features`, `cargo bloat` if installed, and a sampling profiler for run time.
 - Run `cargo bloodrust audit`. Remove unused dependencies and features first.
 
 ## 2. Bare-metal hot paths

@@ -100,7 +100,7 @@ Action.
 | --- | --- |
 | `crates/bloodrust` | Bare-metal primitives (`BumpArena`, zero-copy bytes, `verified_unsafe!`), differential oracles, `blood_ffi` for Blood hot kernels, `spsc`, hugepage/`io_uring` helpers |
 | `crates/bloodrust-jit` | Runtime x86_64 predicate JIT (columnar / EVM filters) with interpreter oracle fallback |
-| `crates/cargo-bloodrust` | Proof-gate CLI: `init`, `gate`, `card`, `query`, `recheck`, `audit`, `bench`, `slim`, `hot-audit`, `cache-audit`, `forge`, `pgo`, `arena`, `autotune`, `cache`, `ci-preset`, `init-skill` (JSON receipts throughout) |
+| `crates/cargo-bloodrust` | Proof-gate CLI: `init`, `gate`, `card`, `query`, `recheck`, `audit`, `bench`, `slim`, `hot-audit`, `cache-audit`, `forge`, `pgo`, `arena`, `autotune`, `perf`, `cache`, `ci-preset`, `init-skill` (JSON receipts throughout) |
 | `skills/bloodrust/` | Official agent skill for query, recheck, PGO, arena, and proof-gate loops |
 | `examples/evm-log-hybrid` | Rust vs Blood ERC-20 `Transfer` decoder with differential oracle |
 | `action/` | `bloodrust-gate`: audit, bench, oracle parity, and budget CI |
@@ -137,6 +137,7 @@ cargo bloodrust arena --name hot_kernel --json
 cargo bloodrust card --before A.json --after B.json [--svg path.svg]
 cargo bloodrust recheck [--dry-run]
 cargo bloodrust autotune
+cargo bloodrust perf --json -- ./target/release/app
 cargo bloodrust cache --shared-cache --json
 cargo bloodrust ci-preset --apply --dry-run
 cargo bloodrust query symbols --filter run --json
@@ -844,6 +845,77 @@ All three outputs matched the interpreter bit-for-bit (oracle mismatches: 0).
 A release verification rerun on the same shared host kept every speedup above
 2.7x with 0 oracle mismatches: 2.81x to 2.92x for `sql_range_and`, 2.99x to
 3.05x for `sql_or_not` and 2.77x to 4.68x for `evm_log_filter`.
+
+## Hardware-counter profiler, specialized JIT scans, and zero-copy I/O
+
+### `cargo bloodrust perf`
+
+`cargo bloodrust perf` runs a target command and prints the three-number
+bloodrust receipt: **binary size** (bytes and MiB, with an honesty check that
+the artifact is PIE, has unwind tables, and uses the standard System V C ABI),
+**peak RAM** (max RSS), and **execution speed** (median and p95 wall time).
+On Linux it also runs `perf stat` for `cycles`, `instructions`,
+`cache-references`, `cache-misses`, `L1-dcache-load-misses`, `branches`,
+`branch-misses`, `page-faults` and `context-switches`. If `perf` is missing
+or `perf_event_paranoid` blocks counters, the command reports the counters as
+unavailable and still prints the receipt. Counter values are never invented.
+
+```sh
+cargo bloodrust perf -- ./target/release/app --bench
+cargo bloodrust perf --bin target/release/app --runs 7 --json
+cargo bloodrust perf --cmd './target/release/app --bench' --json
+```
+
+`--json` emits one compact `bloodrust-perf/v1` object with `receipt`,
+`counters`, `metrics` (IPC, L1d miss/instr, LLC miss rate, branch mispredict
+rate, context-switch pressure) and `diagnosis` tags: `memory-bound`,
+`branch-bound`, `compute-bound`, `syscall-bound`, `icache-bound`, plus
+actionable `hints`. Agents should treat a failed honesty check as a hard
+stop: do not drop PIE, unwind tables, sanitizers, or the standard C ABI to
+chase a smaller or faster number.
+
+Closed optimization loop:
+
+1. Measure: `cargo bloodrust perf --json -- <workload>`
+2. Read `diagnosis.tags` and `diagnosis.hints`
+3. Apply the matching layout / SIMD / `bloodrust-jit` / `bloodrust::io` /
+   Blood-kernel change
+4. Verify oracle parity and honesty gates
+5. Keep the change only when the receipt improves and mismatches stay 0
+
+### Runtime-specialized scans and fixed-schema decoding
+
+`bloodrust-jit` now also specializes data-dependent hot loops:
+
+- `CompiledScan` bakes a comparison and threshold into an x86_64 loop over
+  `&[i64]`, `&[u64]` or `&[f64]`
+- `CompiledDecoder` walks a packed little-endian record schema and writes
+  each field into its own column
+
+`interpret_scan` and `interpret_decode` are the differential oracles.
+Unsupported targets, Miri, and mapping failures fall back to the interpreter.
+
+```sh
+cargo test -p bloodrust-jit --locked
+cargo run --release -p bloodrust-jit --example jit_scan --locked
+```
+
+### `bloodrust::io`
+
+`MappedFile::open` maps a file read-only and applies
+`madvise(MADV_SEQUENTIAL | MADV_WILLNEED)` on Linux. `read_sequential` fills
+an aligned buffer with batched reads: Linux `io_uring` when the `uring-io`
+feature is on and the kernel allows it, otherwise portable `read`. Both
+paths are checked against `std::fs::read`.
+
+```rust
+use bloodrust::io::{read_sequential, MappedFile};
+
+let mapped = MappedFile::open("data.bin")?;
+assert_eq!(mapped.as_slice(), std::fs::read("data.bin")?.as_slice());
+let seq = read_sequential("data.bin")?;
+assert_eq!(seq.bytes.as_slice(), mapped.as_slice());
+```
 
 ## Agent plugin
 

@@ -63,3 +63,11 @@ Tiers: Baseline 0-39, Iron 40-69, Crimson 70-89, Overlord 90-100.
 - `cargo bloodrust pgo --bin NAME --workload '...'`: PGO release build with optional BOLT.
 - `cargo bloodrust arena --json`: Rust vs Blood kernel parity and timing verdict.
 - `cargo bloodrust card --before A.json --after B.json --svg card.svg`: speedup receipt.
+- `cargo bloodrust perf --json -- <workload>`: binary size, peak RSS, median/p95 wall time, hardware counters and bottleneck tags (`bloodrust-perf/v1`).
+
+## Closed-loop perf
+
+1. `cargo bloodrust perf --json -- <workload>` and record the receipt.
+2. Read `diagnosis.tags` (`memory-bound`, `branch-bound`, `compute-bound`, `syscall-bound`, `icache-bound`) and `diagnosis.hints`.
+3. Apply the matching fix: SoA/cache-audit, `bloodrust-jit` scan/predicate, `bloodrust::io` mmap/io_uring, PGO, or a Blood kernel.
+4. Re-run oracle tests and `cargo bloodrust perf --json`. Keep the change only if mismatches stay 0, the honesty gate still reports PIE + unwind + C ABI, and the receipt improved.

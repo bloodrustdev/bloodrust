@@ -14,11 +14,15 @@
 
 use std::fmt;
 
+pub mod decode;
 pub mod pipeline;
+pub mod scan;
+pub use decode::{decode_records, interpret_decode, CompiledDecoder, DecodeError, FieldKind, FieldSpec, RecordSchema};
 pub use pipeline::{
     emit_pipeline_machine_code, interpret_pipeline, pipeline_hash, AggOp, AggValue, CompiledPipeline, Pipeline,
     PipelineCache, PipelineResult, ProjOp,
 };
+pub use scan::{interpret_scan, CompiledScan, ScanCmp, ScanData, ScanError, ScanKind};
 
 /// A comparison operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -444,6 +448,7 @@ pub(crate) mod native {
 
     impl JitCode {
         /// Calls the generated `(columns, rows, out) -> rows` function.
+        // SAFETY: `self` owns a complete RX mapping of the emitted predicate.
         pub unsafe fn run(&self, columns: *const *const u8, rows: usize, out: *mut u8) -> usize {
             // SAFETY: the mapping holds a complete function emitted by
             // `compile`, made read-execute before being exposed, with the
@@ -453,6 +458,29 @@ pub(crate) mod native {
             // SAFETY: the caller checked column kinds, lengths and output
             // capacity before calling.
             unsafe { func(columns, rows, out) }
+        }
+
+        /// Calls a generated `(data, rows, out) -> rows` scan function.
+        // SAFETY: `self` owns a complete RX mapping of the emitted scan.
+        pub unsafe fn run_scan(&self, data: *const u8, rows: usize, out: *mut u8) -> usize {
+            type ScanFn = unsafe extern "C" fn(*const u8, usize, *mut u8) -> usize;
+            // SAFETY: the mapping holds a complete scan function emitted by
+            // `scan`, made read-execute before being exposed.
+            let func: ScanFn = unsafe { core::mem::transmute::<*mut u8, ScanFn>(self.ptr) };
+            // SAFETY: the caller checked that `data` covers `rows` elements and
+            // `out` covers `rows` bytes.
+            unsafe { func(data, rows, out) }
+        }
+
+        /// Calls a generated `(bytes, records, outs) -> records` decoder.
+        // SAFETY: `self` owns a complete RX mapping of the emitted decoder.
+        pub unsafe fn run_decode(&self, bytes: *const u8, records: usize, outs: *const *mut u8) -> usize {
+            type DecodeFn = unsafe extern "C" fn(*const u8, usize, *const *mut u8) -> usize;
+            // SAFETY: the mapping holds a complete decoder emitted by `decode`,
+            // made read-execute before being exposed.
+            let func: DecodeFn = unsafe { core::mem::transmute::<*mut u8, DecodeFn>(self.ptr) };
+            // SAFETY: the caller checked input length and output column capacity.
+            unsafe { func(bytes, records, outs) }
         }
     }
 
@@ -766,6 +794,11 @@ pub(crate) mod native {
     }
 
     /// Maps `bytes` RW, copies them in, then switches the mapping to RX.
+    pub fn install_code(bytes: &[u8]) -> Result<JitCode, String> {
+        install(bytes)
+    }
+
+    /// Maps `bytes` RW, copies them in, then switches the mapping to RX.
     fn install(bytes: &[u8]) -> Result<JitCode, String> {
         let map_len = (bytes.len().max(4096) + 4095) & !4095;
         let ptr = match check(syscall6(
@@ -807,6 +840,20 @@ pub(crate) mod native {
         pub unsafe fn run(&self, _columns: *const *const u8, _rows: usize, _out: *mut u8) -> usize {
             0
         }
+
+        // SAFETY: the stub never dereferences its pointer arguments.
+        pub unsafe fn run_scan(&self, _data: *const u8, _rows: usize, _out: *mut u8) -> usize {
+            0
+        }
+
+        // SAFETY: the stub never dereferences its pointer arguments.
+        pub unsafe fn run_decode(&self, _bytes: *const u8, _records: usize, _outs: *const *mut u8) -> usize {
+            0
+        }
+    }
+
+    pub fn install_code(_bytes: &[u8]) -> Result<JitCode, String> {
+        Err(String::from(unavailable_reason()))
     }
 
     pub fn emit(_pred: &Predicate) -> Result<Vec<u8>, String> {

@@ -44,6 +44,7 @@ Optional diagnostics:
 - `cargo bloodrust hot-audit` — panic/alloc/spill on hot symbols.
 - `cargo bloodrust cache-audit --strict --json` — likely false sharing in structs.
 - `cargo bloodrust autotune --json` — oracle-gated knob search on the demo kernel only.
+- `cargo bloodrust perf --json -- <workload>` — 3-number receipt, hardware counters and bottleneck tags (`bloodrust-perf/v1`).
 - `cargo bloodrust pgo --bin APP --workload '...' --dry-run --json` — three-stage PGO + optional BOLT pipeline plan/receipt (`bloodrust-pgo/v1`).
 - `cargo bloodrust arena --json` — head-to-head Rust vs Blood kernels with parity oracle and `ship_blood` / `ship_rust` verdict (`bloodrust-arena/v1`). Configure `[arena.NAME]` in `bloodrust.toml` or pass `--cmd-rust` / `--cmd-blood`.
 
@@ -74,12 +75,25 @@ cargo bloodrust arena --name hot_kernel --json
 
 Exit code 1 on `parity_failed`; JSON reports median/p95/min ns and `speedup_rust_over_blood`.
 
+## Closed-loop perf
+
+```
+cargo bloodrust perf --json -- <workload>
+  → read diagnosis.tags / hints
+  → apply layout, SIMD, bloodrust-jit, bloodrust::io or Blood-kernel fix
+  → oracle parity + honesty gate (PIE, unwind tables, standard C ABI)
+  → keep only verified wins
+```
+
+Never drop PIE, unwind tables, sanitizers or the standard C ABI to improve a receipt. If counters are unavailable, use wall time, RSS and binary size only.
+
 ## Typical agent loop
 
 ```
 query symbols / impls / callers  →  edit
 recheck --dry-run --json         →  recheck --json
 audit --strict --json            →  bench (if budgets configured)
+cargo bloodrust perf --json      →  bottleneck diagnosis
 ```
 
 Install this skill into the repo or editor:

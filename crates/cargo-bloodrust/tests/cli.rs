@@ -1553,6 +1553,41 @@ fn score_without_manifest_is_an_error() {
 }
 
 #[test]
+fn perf_json_receipt_and_fallback_are_honest() {
+    let project = Project::new("perf");
+    let help = project.run(&["perf", "--help"]);
+    assert_code(&help, 0);
+    assert!(stdout(&help).contains("bloodrust-perf/v1"));
+
+    let missing = project.run(&["perf"]);
+    assert_code(&missing, 2);
+
+    let out = project.run(&["perf", "--json", "--runs", "3", "--warmup", "0", "--", "true"]);
+    assert_code(&out, 0);
+    let json = stdout(&out);
+    assert_valid_json(&json);
+    assert!(
+        json.contains("\"schema\": \"bloodrust-perf/v1\"") || json.contains("\"schema\":\"bloodrust-perf/v1\""),
+        "{json}"
+    );
+    assert!(json.contains("binary_bytes"), "{json}");
+    assert!(json.contains("peak_rss_bytes"), "{json}");
+    assert!(json.contains("wall_median_ms"), "{json}");
+    assert!(json.contains("wall_p95_ms"), "{json}");
+    assert!(json.contains("honesty"), "{json}");
+    assert!(json.contains("diagnosis"), "{json}");
+    assert!(json.contains("counters"), "{json}");
+    // Counters may be unavailable on this host; the receipt must say so
+    // instead of inventing IPC or miss rates from missing events.
+    if json.contains("\"available\": false") || json.contains("\"available\":false") {
+        assert!(
+            json.contains("unavailable") || json.contains("counters-unavailable"),
+            "{json}"
+        );
+    }
+}
+
+#[test]
 fn prompt_prints_single_line_for_each_mode() {
     let project = Project::new("prompt");
     let audit = project.run(&["prompt"]);

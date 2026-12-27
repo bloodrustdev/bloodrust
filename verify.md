@@ -27,6 +27,9 @@ cargo +nightly miri test -p bloodrust --lib
 ./target/release/cargo-bloodrust autotune --dry-run
 ./target/release/cargo-bloodrust autotune --json
 ./target/release/cargo-bloodrust autotune --miri
+./target/release/cargo-bloodrust perf --json -- true
+cargo test -p bloodrust-jit --locked
+cargo test -p bloodrust --lib io --locked
 ```
 
 With Blood v0.0.22 installed, also verify the static link and the hybrid gate:

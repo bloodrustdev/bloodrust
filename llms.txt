@@ -58,7 +58,12 @@ The score is a static inspection. It never builds or runs the inspected project.
 5. `cargo bloodrust audit --strict --json` and `cargo bloodrust gate --json` before finishing.
 6. `cargo bloodrust pgo --bin NAME --workload '...'` or `cargo bloodrust forge` for the release loop.
 7. `cargo bloodrust arena --json` to compare a Rust kernel with a Blood C-FFI kernel under parity.
-8. `cargo bloodrust score --json` again and report before and after.
+8. `cargo bloodrust perf --json -- <workload>` to record binary size, peak RSS, wall time and hardware-counter bottleneck tags.
+9. `cargo bloodrust score --json` again and report before and after.
+
+## Closed-loop performance
+
+Run `cargo bloodrust perf --json` in a loop: measure hardware counters, identify the bottleneck tag, apply a layout / SIMD / `bloodrust-jit` / `bloodrust::io` / Blood-kernel fix, verify oracle parity and the PIE + unwind + C-ABI honesty gate, and keep only verified wins. Never invent counter values when `perf` is unavailable.
 
 ## Rules for agents
 
@@ -67,6 +72,8 @@ The score is a static inspection. It never builds or runs the inspected project.
 - Ship a Blood kernel only when it is oracle-verified and measurably faster than the Rust kernel on real hardware.
 - Report measured numbers with the command and hardware. Never invent benchmark results.
 - Prefer `--json` output and read exit codes.
+- Never cheat speed by dropping PIE, unwind tables, sanitizers, or standard C ABI compatibility.
+- After a perf diagnosis, keep a change only when oracle mismatches stay 0 and the honesty gate still passes.
 
 ## Docs
 
