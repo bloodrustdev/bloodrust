@@ -63,7 +63,8 @@ Tiers: Baseline 0-39, Iron 40-69, Crimson 70-89, Overlord 90-100.
 - `cargo bloodrust pgo --bin NAME --workload '...'`: PGO release build with optional BOLT.
 - `cargo bloodrust arena --json`: Rust vs Blood kernel parity and timing verdict.
 - `cargo bloodrust card --before A.json --after B.json --svg card.svg`: speedup receipt.
-- `cargo bloodrust perf --json -- <workload>`: binary size, peak RSS, median/p95 wall time, hardware counters and bottleneck tags (`bloodrust-perf/v1`).
+- `cargo bloodrust perf --json -- <workload>`: binary size, peak RSS, median/p95 wall time, hardware counters and bottleneck tags (`bloodrust-perf/v1`). A failed honesty check exits 1.
+- `cargo bloodrust roundtrip --crate NAME --json`: four-step Blood round-trip playbook and oracle template (`bloodrust-roundtrip/v1`).
 
 ## Closed-loop perf
 
@@ -71,3 +72,8 @@ Tiers: Baseline 0-39, Iron 40-69, Crimson 70-89, Overlord 90-100.
 2. Read `diagnosis.tags` (`memory-bound`, `branch-bound`, `compute-bound`, `syscall-bound`, `icache-bound`) and `diagnosis.hints`.
 3. Apply the matching fix: SoA/cache-audit, `bloodrust-jit` scan/predicate, `bloodrust::io` mmap/io_uring, PGO, or a Blood kernel.
 4. Re-run oracle tests and `cargo bloodrust perf --json`. Keep the change only if mismatches stay 0, the honesty gate still reports PIE + unwind + C ABI, and the receipt improved.
+
+## Blood round-trip
+
+1. `cargo bloodrust roundtrip --crate NAME --bin NAME --json`
+2. Follow the four printed steps: honest baseline, clean-room Blood port with bit-for-bit oracle, Rust backport of winning layouts, keep Blood C FFI only if it still beats the improved Rust.

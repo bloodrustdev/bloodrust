@@ -11,6 +11,7 @@ Options take a value as `--flag value` or `--flag=value`.
 | `audit` | `--dir PATH`, `--json`, `--strict` |
 | `bench` | `--config PATH`, `--json OUT`, `--markdown OUT`, `--runs N`, `--vs-blood`, `--ci-cost` |
 | `perf` | `--cmd CMD`, `--bin PATH`, `--runs N`, `--warmup N`, `--path DIR`, `--json`, `-- ARG...` |
+| `roundtrip` | `--path DIR`, `--crate NAME`, `--bin NAME`, `--kernel NAME`, `--json` |
 | `slim` | `--path DIR`, `--json`, `--apply`, `--dry-run`, `--measure`, `--cranelift-dev`, `--preset NAME`, `--size` |
 | `worktree` | `init`/`setup`/`status`/`clean`, `--path DIR`, `--json`, `--dry-run`, `--force` |
 
@@ -19,7 +20,7 @@ Exit codes:
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. For `audit` without `--strict`, also when findings include errors |
-| 1 | A budget check failed (`bench`), errors found (`audit --strict`), or a write failed |
+| 1 | A budget check failed (`bench`), errors found (`audit --strict`), a write failed, or `perf` honesty failed |
 | 2 | Usage error, or `bench` could not load its config |
 
 ## `init`

@@ -59,11 +59,16 @@ The score is a static inspection. It never builds or runs the inspected project.
 6. `cargo bloodrust pgo --bin NAME --workload '...'` or `cargo bloodrust forge` for the release loop.
 7. `cargo bloodrust arena --json` to compare a Rust kernel with a Blood C-FFI kernel under parity.
 8. `cargo bloodrust perf --json -- <workload>` to record binary size, peak RSS, wall time and hardware-counter bottleneck tags.
-9. `cargo bloodrust score --json` again and report before and after.
+9. `cargo bloodrust roundtrip --crate NAME --json` for the four-step Blood round-trip playbook on a hot kernel.
+10. `cargo bloodrust score --json` again and report before and after.
 
 ## Closed-loop performance
 
-Run `cargo bloodrust perf --json` in a loop: measure hardware counters, identify the bottleneck tag, apply a layout / SIMD / `bloodrust-jit` / `bloodrust::io` / Blood-kernel fix, verify oracle parity and the PIE + unwind + C-ABI honesty gate, and keep only verified wins. Never invent counter values when `perf` is unavailable.
+Run `cargo bloodrust perf --json` in a loop: measure hardware counters, identify the bottleneck tag, apply a layout / SIMD / `bloodrust-jit` / `bloodrust::io` / Blood-kernel fix, verify oracle parity and the PIE + unwind + C-ABI honesty gate, and keep only verified wins. Never invent counter values when `perf` is unavailable. A failed honesty check sets `verdict` to `fail` and exits 1.
+
+## Blood round-trip
+
+When a hot path is stuck in legacy Rust abstractions, run `cargo bloodrust roundtrip --crate NAME --bin NAME --json` and follow the four steps: honest baseline receipt, clean-room Blood port with bit-for-bit oracle, backport winning layouts into bare-metal Rust, keep `--features blood-kernels` C FFI only if Blood still beats the improved Rust on real hardware.
 
 ## Rules for agents
 
@@ -74,6 +79,7 @@ Run `cargo bloodrust perf --json` in a loop: measure hardware counters, identify
 - Prefer `--json` output and read exit codes.
 - Never cheat speed by dropping PIE, unwind tables, sanitizers, or standard C ABI compatibility.
 - After a perf diagnosis, keep a change only when oracle mismatches stay 0 and the honesty gate still passes.
+- For a stuck hot path, follow `cargo bloodrust roundtrip` before rewriting the kernel in place.
 
 ## Docs
 

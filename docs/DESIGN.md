@@ -24,7 +24,13 @@ and wall time even when `perf` is missing. Hardware counters are included only
 when `perf stat` actually produced them. The honesty check requires PIE, unwind
 tables, real `panic = "unwind"` capability (`.gcc_except_table` or panic-unwind
 symbols; `panic = "abort"` builds fail even when `.eh_frame` is present) and the
-standard C ABI; those are never dropped to improve a number.
+standard C ABI; those are never dropped to improve a number. When the honesty
+check reports `ok: false`, `perf` sets `verdict` to `fail` and exits 1.
+
+**Blood round-trip.** `cargo bloodrust roundtrip` prints a four-step playbook:
+honest baseline receipt, clean-room Blood port of the hot kernel with a
+bit-for-bit oracle, backport of winning layouts into bare-metal Rust, then
+keep the Blood C-FFI kernel only when it still beats the improved Rust.
 
 **Safe arena API.** `alloc_bytes` takes `&mut self`, so the borrow checker stops
 a grow or reset while an allocation is alive. The cost is one live allocation at

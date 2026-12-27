@@ -911,6 +911,7 @@ pub fn run(opts: &PerfOptions) -> i32 {
     let counters = parsed.as_ref().map(|p| &p.counters).unwrap_or(&empty);
     let metrics = metrics_from_counters(counters, wall_median);
     let diagnosis = classify(&metrics, counters_available, honesty.ok || !honesty.inspected);
+    let passed = verdict_pass(all_ok, &honesty);
 
     let command = command_display(opts);
     if opts.json {
@@ -989,7 +990,7 @@ pub fn run(opts: &PerfOptions) -> i32 {
                     None => Json::Null,
                 },
             ),
-            ("verdict", Json::str(if all_ok { "pass" } else { "fail" })),
+            ("verdict", Json::str(if passed { "pass" } else { "fail" })),
         ]);
         println!("{}", json.to_compact());
     } else {
@@ -1054,14 +1055,21 @@ pub fn run(opts: &PerfOptions) -> i32 {
         for hint in &diagnosis.hints {
             println!("hint: {hint}");
         }
-        println!("verdict: {}", if all_ok { "pass" } else { "fail" });
+        println!("verdict: {}", if passed { "pass" } else { "fail" });
     }
 
-    if all_ok {
+    if passed {
         0
     } else {
         1
     }
+}
+
+/// A successful command still fails the perf verdict when the honesty check
+/// inspected the binary and `ok` is false (non-PIE, panic=abort, missing
+/// unwind tables, or a non-standard C ABI).
+pub fn verdict_pass(command_ok: bool, honesty: &Honesty) -> bool {
+    command_ok && (!honesty.inspected || honesty.ok)
 }
 
 #[cfg(test)]
@@ -1332,7 +1340,58 @@ mod tests {
             assert!(unwind_h.ok, "panic=unwind PIE build must pass honesty: {unwind_h:?}");
             assert_eq!(unwind_h.pie, Some(true));
             assert_eq!(unwind_h.panic_unwind, Some(true));
+            assert!(!verdict_pass(true, &abort_h), "abort honesty must fail the verdict");
+            assert!(
+                verdict_pass(true, &unwind_h),
+                "unwind PIE honesty must pass the verdict"
+            );
+
+            let abort_code = run(&PerfOptions {
+                bin: Some(abort_bin.clone()),
+                runs: 1,
+                warmup: 0,
+                json: true,
+                ..PerfOptions::default()
+            });
+            let unwind_code = run(&PerfOptions {
+                bin: Some(unwind_bin.clone()),
+                runs: 1,
+                warmup: 0,
+                json: true,
+                ..PerfOptions::default()
+            });
+            assert_eq!(abort_code, 1, "panic=abort binary must fail perf exit code");
+            assert_eq!(unwind_code, 0, "panic=unwind PIE binary must pass perf exit code");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn honesty_failure_fails_verdict_even_when_command_succeeds() {
+        let failed = Honesty {
+            inspected: true,
+            pie: Some(true),
+            unwind_tables: Some(true),
+            panic_unwind: Some(false),
+            c_abi: Some(true),
+            ok: false,
+            notes: vec![String::from(
+                "Rust panic=abort runtime detected; honesty requires panic=unwind",
+            )],
+        };
+        assert!(!verdict_pass(true, &failed));
+        assert!(!verdict_pass(false, &failed));
+
+        let honest = Honesty {
+            inspected: true,
+            pie: Some(true),
+            unwind_tables: Some(true),
+            panic_unwind: Some(true),
+            c_abi: Some(true),
+            ok: true,
+            notes: Vec::new(),
+        };
+        assert!(verdict_pass(true, &honest));
+        assert!(!verdict_pass(false, &honest));
     }
 }
