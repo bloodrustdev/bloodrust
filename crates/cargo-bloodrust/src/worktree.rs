@@ -315,7 +315,7 @@ fn apply_init(status: &WorktreeStatus, dry_run: bool) -> io::Result<Vec<String>>
 fn clean_stale(status: &WorktreeStatus, dry_run: bool, force: bool) -> io::Result<Vec<String>> {
     if !status.shared_configured && !status.shared_target.is_dir() && !force {
         return Err(io::Error::new(
-            io::ErrorKind::Other,
+            io::ErrorKind::InvalidInput,
             "shared worktree cache is not configured; run `cargo bloodrust worktree init` first or pass --force",
         ));
     }
