@@ -1591,6 +1591,129 @@ fn perf_json_receipt_and_fallback_are_honest() {
 }
 
 #[test]
+fn perf_honesty_abort_fails_verdict_and_unwind_pie_passes() {
+    let project = Project::new("perf-honesty");
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/honesty/probe.rs");
+    let abort_bin = project.0.join("abort");
+    let unwind_bin = project.0.join("unwind");
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| String::from("rustc"));
+    let abort = Command::new(&rustc)
+        .args([
+            src.to_str().unwrap(),
+            "-C",
+            "panic=abort",
+            "-C",
+            "relocation-model=pic",
+            "-o",
+            abort_bin.to_str().unwrap(),
+        ])
+        .status()
+        .expect("compile abort probe");
+    let unwind = Command::new(&rustc)
+        .args([
+            src.to_str().unwrap(),
+            "-C",
+            "panic=unwind",
+            "-C",
+            "relocation-model=pic",
+            "-o",
+            unwind_bin.to_str().unwrap(),
+        ])
+        .status()
+        .expect("compile unwind probe");
+    assert!(abort.success(), "abort probe compile");
+    assert!(unwind.success(), "unwind probe compile");
+
+    let abort_out = project.run(&[
+        "perf",
+        "--json",
+        "--runs",
+        "1",
+        "--warmup",
+        "0",
+        "--bin",
+        abort_bin.to_str().unwrap(),
+    ]);
+    assert_code(&abort_out, 1);
+    let abort_json = stdout(&abort_out);
+    assert_valid_json(&abort_json);
+    assert!(
+        abort_json.contains("\"ok\":false") || abort_json.contains("\"ok\": false"),
+        "{abort_json}"
+    );
+    assert!(
+        abort_json.contains("\"verdict\":\"fail\"") || abort_json.contains("\"verdict\": \"fail\""),
+        "{abort_json}"
+    );
+
+    let unwind_out = project.run(&[
+        "perf",
+        "--json",
+        "--runs",
+        "1",
+        "--warmup",
+        "0",
+        "--bin",
+        unwind_bin.to_str().unwrap(),
+    ]);
+    assert_code(&unwind_out, 0);
+    let unwind_json = stdout(&unwind_out);
+    assert_valid_json(&unwind_json);
+    assert!(
+        unwind_json.contains("\"ok\":true") || unwind_json.contains("\"ok\": true"),
+        "{unwind_json}"
+    );
+    assert!(
+        unwind_json.contains("\"verdict\":\"pass\"") || unwind_json.contains("\"verdict\": \"pass\""),
+        "{unwind_json}"
+    );
+}
+
+#[test]
+fn roundtrip_prints_four_step_playbook_and_json() {
+    let project = Project::new("roundtrip");
+    project
+        .write("Cargo.toml", MANIFEST)
+        .write("src/lib.rs", "pub fn n() -> u32 { 1 }\n");
+    let help = project.run(&["roundtrip", "--help"]);
+    assert_code(&help, 0);
+    assert!(stdout(&help).contains("bloodrust-roundtrip/v1"));
+
+    let text = project.run(&["roundtrip", "--crate", "fixture", "--bin", "fixture"]);
+    assert_code(&text, 0);
+    let out = stdout(&text);
+    for needle in [
+        "Step 1:",
+        "Step 2:",
+        "Step 3:",
+        "Step 4:",
+        "binary size",
+        "peak RAM",
+        "execution speed",
+        "pie=true",
+        "panic=unwind",
+        "C ABI",
+        "bit-for-bit",
+        "--features blood-kernels",
+        "Oracle verification template",
+    ] {
+        assert!(out.contains(needle), "missing {needle} in {out}");
+    }
+    assert!(!out.contains('\u{2014}'), "{out}");
+
+    let json_out = project.run(&["roundtrip", "--json", "--crate", "fixture", "--kernel", "decode"]);
+    assert_code(&json_out, 0);
+    let json = stdout(&json_out);
+    assert_valid_json(&json);
+    assert!(json.contains("\"schema\":\"bloodrust-roundtrip/v1\""), "{json}");
+    assert!(json.contains("\"crate\":\"fixture\""), "{json}");
+    assert!(json.contains("\"kernel\":\"decode\""), "{json}");
+    assert!(json.contains("\"id\":1"), "{json}");
+    assert!(json.contains("\"id\":4"), "{json}");
+    assert!(json.contains("oracle"), "{json}");
+}
+
+#[test]
 fn prompt_prints_single_line_for_each_mode() {
     let project = Project::new("prompt");
     let audit = project.run(&["prompt"]);

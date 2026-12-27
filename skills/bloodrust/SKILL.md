@@ -45,7 +45,8 @@ Optional diagnostics:
 - `cargo bloodrust hot-audit` — panic/alloc/spill on hot symbols.
 - `cargo bloodrust cache-audit --strict --json` — likely false sharing in structs.
 - `cargo bloodrust autotune --json` — oracle-gated knob search on the demo kernel only.
-- `cargo bloodrust perf --json -- <workload>` — 3-number receipt, hardware counters and bottleneck tags (`bloodrust-perf/v1`).
+- `cargo bloodrust perf --json -- <workload>`: 3-number receipt, hardware counters and bottleneck tags (`bloodrust-perf/v1`). Honesty failure exits 1.
+- `cargo bloodrust roundtrip --crate NAME --json`: four-step Blood round-trip playbook and oracle template (`bloodrust-roundtrip/v1`).
 - `cargo bloodrust pgo --bin APP --workload '...' --dry-run --json` — three-stage PGO + optional BOLT pipeline plan/receipt (`bloodrust-pgo/v1`).
 - `cargo bloodrust arena --json` — head-to-head Rust vs Blood kernels with parity oracle and `ship_blood` / `ship_rust` verdict (`bloodrust-arena/v1`). Configure `[arena.NAME]` in `bloodrust.toml` or pass `--cmd-rust` / `--cmd-blood`.
 
@@ -86,7 +87,17 @@ cargo bloodrust perf --json -- <workload>
   → keep only verified wins
 ```
 
-Never drop PIE, unwind tables, sanitizers or the standard C ABI to improve a receipt. If counters are unavailable, use wall time, RSS and binary size only.
+Never drop PIE, unwind tables, sanitizers or the standard C ABI to improve a receipt. If counters are unavailable, use wall time, RSS and binary size only. A failed honesty check sets verdict fail and exits 1.
+
+## Blood round-trip
+
+```
+cargo bloodrust roundtrip --crate NAME --bin NAME --json
+  → 1 honest baseline receipt (size, peak RAM, speed, pie=true, panic=unwind, C ABI)
+  → 2 clean-room Blood port, oracle-verified bit-for-bit against Rust
+  → 3 backport winning layouts and algorithms into bare-metal Rust, re-measure
+  → 4 keep --features blood-kernels C FFI only if Blood still beats improved Rust
+```
 
 ## Typical agent loop
 

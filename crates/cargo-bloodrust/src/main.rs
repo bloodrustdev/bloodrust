@@ -23,6 +23,7 @@ mod perf;
 mod pgo;
 mod query;
 mod recheck;
+mod roundtrip;
 mod score;
 mod skill;
 mod slim;
@@ -59,6 +60,7 @@ COMMANDS:
     recheck  Git-diff-scoped surgical test and oracle runner
     autotune Measured hill-climber over kernel knobs gated on differential oracle parity
     perf     Hardware-counter bottleneck profiler with the 3-number receipt and --json diagnosis
+    roundtrip Blood round-trip playbook: honest baseline, clean-room Blood port, Rust backport, keep Blood only if it still wins
     query    Fast AST workspace inspection for coding agents (symbols, impls, callers, unsafe, deps)
     skill    Install the official bloodrust agent skill (alias: init-skill)
     cache    Multi-agent shared compile cache (sccache / shared target / tmpfs) status and apply
@@ -432,6 +434,32 @@ Options:
     --path DIR       Working directory (default: .)
     --json           Emit one compact bloodrust-perf/v1 object on stdout
     --               Remaining arguments are the command argv
+
+A failed honesty check (honesty.ok == false) sets verdict to fail and exits 1.
+";
+
+const ROUNDTRIP_HELP: &str = "\
+cargo bloodrust roundtrip [--path DIR] [--crate NAME] [--bin NAME] [--kernel NAME] [--json]
+
+Prints the four-step Blood round-trip optimization playbook for a target crate
+or path, plus an oracle-verification command template. Does not build or run
+the target.
+
+Steps:
+    1. Capture baseline honest receipt (binary size, peak RAM, execution speed,
+       pie=true, panic=unwind, C ABI)
+    2. Clean-room Blood port of the hot kernel, oracle-verified bit-for-bit
+    3. Backport winning data layouts and algorithms into bare-metal Rust
+    4. Keep the Blood kernel behind --features blood-kernels over C FFI only
+       if it still measurably beats the improved Rust on real hardware
+
+Options:
+    --path DIR       Workspace or crate directory (default: .)
+    --crate NAME     Target crate (default: [package].name from Cargo.toml)
+    --package NAME   Alias for --crate
+    --bin NAME       Binary name used in receipt commands (default: crate name)
+    --kernel NAME    Arena kernel name (default: hot_kernel)
+    --json           Emit one compact bloodrust-roundtrip/v1 object on stdout
 ";
 
 const SCORE_HELP: &str = "\
@@ -507,6 +535,7 @@ fn dispatch(args: &[String]) -> i32 {
                     "recheck" => print!("{RECHECK_HELP}"),
                     "autotune" => print!("{AUTOTUNE_HELP}"),
                     "perf" => print!("{PERF_HELP}"),
+                    "roundtrip" => print!("{ROUNDTRIP_HELP}"),
                     "query" => print!("{QUERY_HELP}"),
                     "skill" | "init-skill" => print!("{SKILL_HELP}"),
                     "cache" => print!("{CACHE_HELP}"),
@@ -539,6 +568,7 @@ fn dispatch(args: &[String]) -> i32 {
         "recheck" => run_recheck(rest),
         "autotune" => run_autotune(rest),
         "perf" => run_perf(rest),
+        "roundtrip" => run_roundtrip(rest),
         "query" => query::run_query(rest),
         "skill" | "init-skill" => run_skill(rest),
         "cache" => run_cache(rest),
@@ -1323,6 +1353,42 @@ fn run_perf(args: &[String]) -> i32 {
     perf::run(&opts)
 }
 
+fn run_roundtrip(args: &[String]) -> i32 {
+    let mut opts = roundtrip::RoundtripOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{ROUNDTRIP_HELP}");
+                return 0;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, ROUNDTRIP_HELP),
+            },
+            "--crate" | "--package" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.crate_name = Some(value),
+                Err(err) => return usage_error(&err, ROUNDTRIP_HELP),
+            },
+            "--bin" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.bin = Some(value),
+                Err(err) => return usage_error(&err, ROUNDTRIP_HELP),
+            },
+            "--kernel" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.kernel = Some(value),
+                Err(err) => return usage_error(&err, ROUNDTRIP_HELP),
+            },
+            "--json" => opts.json = true,
+            other if !other.starts_with('-') && opts.path == Path::new(".") => {
+                opts.path = PathBuf::from(other);
+            }
+            other => return usage_error(&format!("unknown option `{other}`"), ROUNDTRIP_HELP),
+        }
+    }
+    roundtrip::run(&opts)
+}
+
 fn run_autotune(args: &[String]) -> i32 {
     let mut opts = autotune::AutotuneOptions::default();
     let mut reader = ArgReader::new(args);
@@ -1425,6 +1491,8 @@ mod tests {
         assert_eq!(dispatch(&["recheck".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["autotune".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["perf".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["roundtrip".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["roundtrip".to_owned(), "--bogus".to_owned()]), 2);
         assert_eq!(dispatch(&["perf".to_owned(), "--bogus".to_owned()]), 2);
         assert_eq!(dispatch(&["perf".to_owned(), "--runs".to_owned(), "0".to_owned()]), 2);
         assert_eq!(dispatch(&["perf".to_owned()]), 2);

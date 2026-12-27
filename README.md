@@ -100,7 +100,7 @@ Action.
 | --- | --- |
 | `crates/bloodrust` | Bare-metal primitives (`BumpArena`, zero-copy bytes, `verified_unsafe!`), differential oracles, `blood_ffi` for Blood hot kernels, `spsc`, hugepage/`io_uring` helpers |
 | `crates/bloodrust-jit` | Runtime x86_64 predicate JIT (columnar / EVM filters) with interpreter oracle fallback |
-| `crates/cargo-bloodrust` | Proof-gate CLI: `init`, `gate`, `card`, `query`, `recheck`, `audit`, `bench`, `slim`, `hot-audit`, `cache-audit`, `forge`, `pgo`, `arena`, `autotune`, `perf`, `cache`, `ci-preset`, `init-skill` (JSON receipts throughout) |
+| `crates/cargo-bloodrust` | Proof-gate CLI: `init`, `gate`, `card`, `query`, `recheck`, `audit`, `bench`, `slim`, `hot-audit`, `cache-audit`, `forge`, `pgo`, `arena`, `autotune`, `perf`, `roundtrip`, `cache`, `worktree`, `ci-preset`, `init-skill` (JSON receipts throughout) |
 | `skills/bloodrust/` | Official agent skill for query, recheck, PGO, arena, and proof-gate loops |
 | `examples/evm-log-hybrid` | Rust vs Blood ERC-20 `Transfer` decoder with differential oracle |
 | `action/` | `bloodrust-gate`: audit, bench, oracle parity, and budget CI |
@@ -138,6 +138,7 @@ cargo bloodrust card --before A.json --after B.json [--svg path.svg]
 cargo bloodrust recheck [--dry-run]
 cargo bloodrust autotune
 cargo bloodrust perf --json -- ./target/release/app
+cargo bloodrust roundtrip --crate app --bin app --json
 cargo bloodrust cache --shared-cache --json
 cargo bloodrust worktree init
 cargo bloodrust worktree status --json
@@ -896,9 +897,9 @@ cargo bloodrust perf --cmd './target/release/app --bench' --json
 `counters`, `metrics` (IPC, L1d miss/instr, LLC miss rate, branch mispredict
 rate, context-switch pressure) and `diagnosis` tags: `memory-bound`,
 `branch-bound`, `compute-bound`, `syscall-bound`, `icache-bound`, plus
-actionable `hints`. Agents should treat a failed honesty check as a hard
-stop: do not drop PIE, unwind tables, sanitizers, or the standard C ABI to
-chase a smaller or faster number.
+actionable `hints`. A failed honesty check (`honesty.ok == false`, including
+`panic = "abort"`) sets `verdict` to `fail` and exits 1. Keep PIE, unwind
+tables, `panic = "unwind"`, sanitizers, and the standard C ABI.
 
 Closed optimization loop:
 
@@ -908,6 +909,32 @@ Closed optimization loop:
    Blood-kernel change
 4. Verify oracle parity and honesty gates
 5. Keep the change only when the receipt improves and mismatches stay 0
+
+### Blood round-trip
+
+Patching a hot path in place often stays inside the existing Rust
+abstractions. Port the kernel cleanly to Blood first, then bring the winning
+layouts and algorithms back to Rust.
+
+```sh
+cargo bloodrust roundtrip --crate YOUR_CRATE --bin YOUR_BIN
+cargo bloodrust roundtrip --path . --crate YOUR_CRATE --json
+```
+
+1. Capture a baseline honest receipt with `cargo bloodrust perf --json`:
+   binary size, peak RAM, execution speed, `pie=true`, `panic=unwind`, C ABI.
+2. Clean-room port the hot kernel to Blood (packed layout, zero allocation,
+   no legacy Rust traits). Oracle-verify bit-for-bit against the Rust
+   reference (`cargo test --features blood-kernels`, `arena`, `--vs-blood`).
+3. Backport the winning data layouts and algorithms into bare-metal Rust and
+   re-measure with the same honest receipt.
+4. Keep the Blood kernel behind `--features blood-kernels` over C FFI only
+   when it still measurably beats the improved Rust on real hardware.
+   Otherwise ship the improved Rust alone.
+
+`--json` emits `bloodrust-roundtrip/v1` with the four steps, copy-pasteable
+commands, and the oracle template. The command prints the playbook; it does
+not build the target.
 
 ### Runtime-specialized scans and fixed-schema decoding
 
