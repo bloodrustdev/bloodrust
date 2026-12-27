@@ -791,7 +791,7 @@ fn check_profiles(root: &Path, issues: &mut Vec<Issue>) {
             line: None,
             message: String::from("no profile sets LTO for release builds"),
             suggestion: String::from(
-                "add [profile.bloodrust] inherits = \"release\", lto = \"fat\", codegen-units = 1, panic = \"abort\", strip = \"symbols\" (or run `cargo bloodrust init --write-profiles`)",
+                "add [profile.bloodrust] inherits = \"release\", lto = \"fat\", codegen-units = 1, panic = \"unwind\", strip = \"symbols\" (or run `cargo bloodrust init --write-profiles`)",
             ),
         });
     }
@@ -803,7 +803,7 @@ fn check_profiles(root: &Path, issues: &mut Vec<Issue>) {
             line: None,
             message: String::from("no wasm size profile (opt-level = \"z\") found"),
             suggestion: String::from(
-                "add [profile.bloodrust-wasm] inherits = \"release\", opt-level = \"z\", lto = \"fat\", codegen-units = 1, panic = \"abort\", strip = true",
+                "add [profile.bloodrust-wasm] inherits = \"release\", opt-level = \"z\", lto = \"fat\", codegen-units = 1, panic = \"unwind\", strip = true",
             ),
         });
     }

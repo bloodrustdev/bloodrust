@@ -34,7 +34,7 @@ cargo bloodrust score --min-score 70  # exit 1 below Crimson (CI gate)
 | Criterion | Weight | What is checked |
 | --- | --- | --- |
 | Fast dev loop | 15 | Cranelift or `wild` / `mold` / `lld` fast linker, split-debuginfo or reduced dev debug info |
-| Extreme release profile | 20 | `lto = "thin"` or `"fat"`, `codegen-units = 1`, `panic = "abort"`, `target-cpu=native` preset or PGO/BOLT hook |
+| Extreme release profile | 20 | `lto = "thin"` or `"fat"`, `codegen-units = 1`, `panic = "unwind"`, `target-cpu=native` preset or PGO/BOLT hook |
 | Verification gates | 20 | `bloodrust.toml` or CI running Miri or the gate, unsafe `forbid`/`deny` discipline, differential oracle tests |
 | Hot-path and allocator hygiene | 15 | jemalloc/mimalloc or zero-alloc hot paths, criterion/divan/perfgate or bloodrust bench harness |
 | Blood C-FFI hot kernels | 10 | optional `blood-kernels` feature or FFI bridge, oracle-verified FFI harness |
@@ -139,6 +139,9 @@ cargo bloodrust recheck [--dry-run]
 cargo bloodrust autotune
 cargo bloodrust perf --json -- ./target/release/app
 cargo bloodrust cache --shared-cache --json
+cargo bloodrust worktree init
+cargo bloodrust worktree status --json
+cargo bloodrust worktree clean
 cargo bloodrust ci-preset --apply --dry-run
 cargo bloodrust query symbols --filter run --json
 cargo bloodrust init-skill
@@ -233,6 +236,7 @@ fixes. It never runs a build unless `--measure` is passed.
 cargo bloodrust slim --path . --json                  # compact report for agents
 cargo bloodrust slim --path . --apply --dry-run       # preview edits without writing
 cargo bloodrust slim --path . --apply                 # add absent profile keys and an installed fast linker
+cargo bloodrust slim --path . --size --apply          # honest size settings; never panic=abort or non-PIE
 cargo bloodrust slim --path . --apply --cranelift-dev # add the fallback-safe Cranelift dev preset
 cargo bloodrust slim --path . --measure               # 4-row receipt, stripped binary size, Cranelift rebuild
 cargo bloodrust compile-audit --path . --json         # alias for slim
@@ -262,8 +266,29 @@ rustflags = ["-C", "link-arg=-B.cargo/bloodrust-bald", "-C", "link-arg=-fuse-ld=
 
 This works with the default `cc` driver on Rust 1.81 and newer, with no clang
 required. Commit `.cargo/bloodrust-bald/ld.bfd` together with the config. If
-`bald` is not installed, the previous order (`wild` > `mold` > `lld`) applies and
-no shim is written. On macOS and Windows, bald is not auto-selected.
+`bald` is not installed, the previous order (`wild` > `mold` > `lld`) applies.
+gcc also rejects `-fuse-ld=wild`, so a selected `wild` linker is reached through
+the same style of shim at `.cargo/bloodrust-wild/ld.bfd`. On macOS and Windows,
+bald is not auto-selected.
+
+### Shared git worktree cache
+
+`cargo bloodrust worktree` is the first-class setup for teams running many
+coding-agent worktrees on one machine:
+
+```sh
+cargo bloodrust worktree init            # alias: setup
+cargo bloodrust worktree status --json
+cargo bloodrust worktree clean
+```
+
+`init` points every worktree of the repo at one shared `CARGO_TARGET_DIR` keyed
+by the git common dir, wires `sccache` when it is installed, writes a flock
+wrapper so concurrent cargo builds queue instead of corrupting the shared
+target, and adds `[profile.release-dev]` for fast edit loops. `status` measures
+per-worktree `target/` bytes against the shared cache and reports disk saved,
+the active backend, and stale bloat. `clean` removes leftover per-worktree
+`target/` directories and keeps the shared cache.
 
 What it looks for: heavy proc-macro crates in `Cargo.lock`, full debug info in
 `[profile.dev]` or `[profile.dev.package."*"]`, linker choice (`bald` > `wild` > `mold` >
@@ -852,7 +877,8 @@ A release verification rerun on the same shared host kept every speedup above
 
 `cargo bloodrust perf` runs a target command and prints the three-number
 bloodrust receipt: **binary size** (bytes and MiB, with an honesty check that
-the artifact is PIE, has unwind tables, and uses the standard System V C ABI),
+the artifact is PIE, has unwind tables, uses `panic = "unwind"` rather than
+`panic = "abort"`, and uses the standard System V C ABI),
 **peak RAM** (max RSS), and **execution speed** (median and p95 wall time).
 On Linux it also runs `perf stat` for `cycles`, `instructions`,
 `cache-references`, `cache-misses`, `L1-dcache-load-misses`, `branches`,
@@ -929,7 +955,7 @@ mentions `gh pr create`, and blocks it if either fails.
 | Pain point | What bloodrust does | What it does not do |
 | --- | --- | --- |
 | Wasm size | Size-first `bloodrust-wasm` profile, `max_wasm_bytes` budget, dependency warnings | It does not run `wasm-opt` for you |
-| Incremental compile times and CI cost | `init` sets up mold or lld, unpacked debug info, `debug = "line-tables-only"` (`debug = 0` with `--minimal-debug`), thin-LTO release and fat release/wasm profiles, optional Cranelift and sccache; `bench --ci-cost` measures `target/` MB, cold release, and dev/release rebuilds after a 1-line edit | The gate times the configured commands; make `build.command` a clean build if that is what you mean to budget |
+| Incremental compile times and CI cost | `init` sets up mold or lld, unpacked debug info, `debug = "line-tables-only"` (`debug = 0` with `--minimal-debug`), thin-LTO release, fat release/wasm profiles, `[profile.release-dev]` for fast edit loops, optional Cranelift and sccache; `worktree init` shares one target cache across git worktrees; `bench --ci-cost` measures `target/` MB, cold release, and dev/release rebuilds after a 1-line edit | The gate times the configured commands; make `build.command` a clean build if that is what you mean to budget |
 | Property and state-machine verification | `fuzz_against_oracle` and `run_state_machine` with seed replay, no framework to add | No input shrinking, no coverage guidance, no proofs; use Miri and a fuzzer too |
 | Simpler zero-bloat primitives | No runtime dependencies in either crate | A small set on purpose, not a utility library |
 | Disciplined lifetimes and arenas | `BumpArena` ties each allocation to a mutable borrow and resets in one step; `verified_unsafe!` requires a written reason | One live allocation at a time; `Copy` values and bytes only |

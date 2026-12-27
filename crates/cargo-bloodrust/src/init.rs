@@ -1,7 +1,9 @@
 //! `cargo bloodrust init`: scaffold fast-compile config, budgets and profiles.
 
 use crate::json::Json;
-use crate::slim::{detect_linkers, linker_rustflags_toml, pick_linker, probe_cranelift, write_bald_shim};
+use crate::slim::{
+    detect_linkers, linker_rustflags_toml, pick_linker, probe_cranelift, write_bald_shim, write_wild_shim,
+};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,7 +21,7 @@ pub const PROFILE_BLOODRUST: &str = "[profile.bloodrust]
 inherits = \"release\"
 lto = \"fat\"
 codegen-units = 1
-panic = \"abort\"
+panic = \"unwind\"
 strip = \"symbols\"
 ";
 
@@ -29,8 +31,16 @@ inherits = \"release\"
 opt-level = \"z\"
 lto = \"fat\"
 codegen-units = 1
-panic = \"abort\"
+panic = \"unwind\"
 strip = true
+";
+
+/// `[profile.release-dev]` block for fast release edit rebuilds.
+/// Shipping `[profile.release]` / `[profile.bloodrust]` stay unchanged.
+pub const PROFILE_RELEASE_DEV: &str = "[profile.release-dev]
+inherits = \"release\"
+incremental = true
+lto = false
 ";
 
 pub const INIT_SCHEMA: &str = "bloodrust-init/v1";
@@ -184,6 +194,11 @@ pub fn render_cargo_config(
                     "# bald is reached through the gcc ld.bfd shim in .cargo/bloodrust-bald (keep that file).\n",
                 );
             }
+            if name == "wild" {
+                out.push_str(
+                    "# wild is reached through the gcc ld.bfd shim in .cargo/bloodrust-wild (keep that file).\n",
+                );
+            }
             if !installed {
                 out.push_str("# Not on PATH when generated; install it or remove this rustflags line.\n# ");
             }
@@ -292,7 +307,7 @@ pub fn render_bloodrust_toml(project: &ProjectKind) -> String {
 }
 
 pub fn profile_blocks() -> String {
-    format!("{PROFILE_RELEASE}\n{PROFILE_BLOODRUST}\n{PROFILE_BLOODRUST_WASM}")
+    format!("{PROFILE_RELEASE}\n{PROFILE_BLOODRUST}\n{PROFILE_BLOODRUST_WASM}\n{PROFILE_RELEASE_DEV}")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -509,14 +524,17 @@ pub fn run(opts: &InitOptions) -> i32 {
         outcome: config_outcome,
     });
 
-    if pick_linker(&linkers) == Some("bald")
-        && matches!(config_outcome, WriteOutcome::Written | WriteOutcome::SkippedExists)
-        && !opts.dry_run
-    {
+    if matches!(config_outcome, WriteOutcome::Written | WriteOutcome::SkippedExists) && !opts.dry_run {
         let effective = fs::read_to_string(&config_path).unwrap_or_default();
-        if effective.contains(crate::slim::BALD_SHIM_DIR) {
+        if pick_linker(&linkers) == Some("bald") && effective.contains(crate::slim::BALD_SHIM_DIR) {
             if let Err(err) = write_bald_shim(dir) {
                 eprintln!("error: cannot write bald shim: {err}");
+                return 1;
+            }
+        }
+        if pick_linker(&linkers) == Some("wild") && effective.contains(crate::slim::WILD_SHIM_DIR) {
+            if let Err(err) = write_wild_shim(dir) {
+                eprintln!("error: cannot write wild shim: {err}");
                 return 1;
             }
         }
@@ -555,6 +573,7 @@ pub fn run(opts: &InitOptions) -> i32 {
         let has_release = existing.contains("[profile.release]");
         let has_main = existing.contains("[profile.bloodrust]");
         let has_wasm = existing.contains("[profile.bloodrust-wasm]");
+        let has_release_dev = existing.contains("[profile.release-dev]");
         let mut addition = String::new();
         if !has_release {
             addition.push_str(PROFILE_RELEASE);
@@ -570,6 +589,12 @@ pub fn run(opts: &InitOptions) -> i32 {
                 addition.push('\n');
             }
             addition.push_str(PROFILE_BLOODRUST_WASM);
+        }
+        if !has_release_dev {
+            if !addition.is_empty() {
+                addition.push('\n');
+            }
+            addition.push_str(PROFILE_RELEASE_DEV);
         }
         if addition.is_empty() {
             if !opts.json {
@@ -638,7 +663,12 @@ mod tests {
             lld: false,
         };
         let text = render_cargo_config(true, false, false, &linkers);
-        assert!(text.contains("-fuse-ld=wild"), "{text}");
+        if crate::slim::wild_shim_on(std::env::consts::OS) {
+            assert!(text.contains("-B.cargo/bloodrust-wild"), "{text}");
+            assert!(text.contains("-fuse-ld=bfd"), "{text}");
+        } else {
+            assert!(text.contains("-fuse-ld=wild"), "{text}");
+        }
         assert!(text.contains("target-cpu=native"), "{text}");
         assert!(text.contains("cranelift"), "{text}");
     }
@@ -766,5 +796,12 @@ mod tests {
         assert!(PROFILE_RELEASE.contains("lto = \"thin\""));
         assert!(PROFILE_RELEASE.contains("codegen-units = 1"));
         assert!(PROFILE_BLOODRUST.contains("lto = \"fat\""));
+        assert!(PROFILE_BLOODRUST.contains("panic = \"unwind\""));
+        assert!(PROFILE_BLOODRUST_WASM.contains("panic = \"unwind\""));
+        assert!(!PROFILE_BLOODRUST.contains("panic = \"abort\""));
+        assert!(!PROFILE_BLOODRUST_WASM.contains("panic = \"abort\""));
+        assert!(PROFILE_RELEASE_DEV.contains("inherits = \"release\""));
+        assert!(PROFILE_RELEASE_DEV.contains("incremental = true"));
+        assert!(PROFILE_RELEASE_DEV.contains("lto = false"));
     }
 }

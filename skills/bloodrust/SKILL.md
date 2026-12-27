@@ -39,6 +39,7 @@ Run with `--json` and keep exit code 0:
 Optional diagnostics:
 
 - `cargo bloodrust cache --shared-cache --json` — shared compile cache / sccache status for multi-agent hosts.
+- `cargo bloodrust worktree init|status|clean` — shared git-worktree target cache, disk savings and stale `target/` cleanup.
 - `cargo bloodrust ci-preset --apply` — fast cold CI release profile and config preset.
 - `cargo bloodrust slim --json` — compile-time and `target/` bloat.
 - `cargo bloodrust hot-audit` — panic/alloc/spill on hot symbols.
@@ -81,7 +82,7 @@ Exit code 1 on `parity_failed`; JSON reports median/p95/min ns and `speedup_rust
 cargo bloodrust perf --json -- <workload>
   → read diagnosis.tags / hints
   → apply layout, SIMD, bloodrust-jit, bloodrust::io or Blood-kernel fix
-  → oracle parity + honesty gate (PIE, unwind tables, standard C ABI)
+  → oracle parity + honesty gate (PIE, panic=unwind, unwind tables, standard C ABI)
   → keep only verified wins
 ```
 

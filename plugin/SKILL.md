@@ -25,7 +25,7 @@ a measurement is not a result.
 
 ## 3. Compiler and binary squeezing
 
-- Speed: `lto = "fat"`, `codegen-units = 1`, `panic = "abort"` (only if nothing relies on unwinding).
+- Speed: `lto = "fat"`, `codegen-units = 1`, `panic = "unwind"` so the honesty gate can verify real unwind capability.
 - Size: `opt-level = "z"`, `strip`, and `wasm-opt -Oz` for wasm.
 - Edit-compile loop: a fast linker (mold or lld), `split-debuginfo = "unpacked"`, optionally sccache.
 - Keep a flag only if the measurement justifies it.

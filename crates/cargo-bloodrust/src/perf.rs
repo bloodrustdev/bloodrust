@@ -67,12 +67,14 @@ pub struct PerfParse {
     pub permission_denied: bool,
 }
 
-/// Honesty check for a measured binary: PIE, unwind tables, standard C ABI.
+/// Honesty check for a measured binary: PIE, unwind tables, standard C ABI,
+/// and real `panic = "unwind"` capability on Rust artifacts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Honesty {
     pub inspected: bool,
     pub pie: Option<bool>,
     pub unwind_tables: Option<bool>,
+    pub panic_unwind: Option<bool>,
     pub c_abi: Option<bool>,
     pub ok: bool,
     pub notes: Vec<String>,
@@ -84,6 +86,7 @@ impl Honesty {
             inspected: false,
             pie: None,
             unwind_tables: None,
+            panic_unwind: None,
             c_abi: None,
             ok: false,
             notes: vec![reason.to_owned()],
@@ -300,7 +303,7 @@ fn hint_for(tag: &str) -> &'static str {
             "hardware counters unavailable: install `perf` and lower `kernel.perf_event_paranoid` if this host allows it; wall time, RSS and binary size are still valid"
         }
         "honesty-fail" => {
-            "honesty gate failed: keep PIE, unwind tables and the standard C ABI; do not drop them to chase a smaller or faster receipt"
+            "honesty gate failed: keep PIE, panic=unwind, unwind tables and the standard C ABI; do not drop them to chase a smaller or faster receipt"
         }
         _ => "re-measure with `cargo bloodrust perf --json` after the next change and keep only oracle-verified wins",
     }
@@ -398,7 +401,9 @@ fn read_u64(bytes: &[u8], offset: usize) -> Option<u64> {
 }
 
 /// Inspects an ELF binary for PIE (`ET_DYN`), unwind tables (`.eh_frame` or
-/// `PT_GNU_EH_FRAME`) and a System V C ABI. Non-ELF files fail the check.
+/// `PT_GNU_EH_FRAME`), real panic-unwind capability, and a System V C ABI.
+/// `.eh_frame` alone is not enough: `panic = "abort"` builds keep those tables.
+/// Non-ELF files fail the check.
 pub fn inspect_honesty(path: &Path) -> Honesty {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
@@ -415,6 +420,7 @@ pub fn inspect_honesty_bytes(bytes: &[u8]) -> Honesty {
             inspected: true,
             pie: Some(false),
             unwind_tables: Some(false),
+            panic_unwind: Some(false),
             c_abi: Some(false),
             ok: false,
             notes: vec![String::from("not an ELF binary")],
@@ -469,18 +475,55 @@ pub fn inspect_honesty_bytes(bytes: &[u8]) -> Honesty {
     if !unwind {
         notes.push(String::from("no PT_GNU_EH_FRAME or .eh_frame unwind tables"));
     }
-    let ok = pie && unwind && c_abi;
+    let rust = looks_like_rust_binary(bytes);
+    let abort_runtime = contains_bytes(bytes, b"panic_abort");
+    let except_table = class == 2 && elf64_has_section(bytes, b".gcc_except_table");
+    let unwind_symbols = contains_bytes(bytes, b"panic_unwind")
+        || contains_bytes(bytes, b"rust_eh_personality")
+        || contains_bytes(bytes, b"_Unwind_Resume");
+    let panic_unwind = if rust {
+        !abort_runtime && (except_table || unwind_symbols)
+    } else {
+        true
+    };
+    if rust && abort_runtime {
+        notes.push(String::from(
+            "Rust panic=abort runtime detected; honesty requires panic=unwind",
+        ));
+    } else if rust && !except_table && !unwind_symbols {
+        notes.push(String::from(
+            "Rust binary lacks panic-unwind runtime (.gcc_except_table or panic-unwind symbols)",
+        ));
+    }
+    let ok = pie && unwind && c_abi && panic_unwind;
     Honesty {
         inspected: true,
         pie: Some(pie),
         unwind_tables: Some(unwind),
+        panic_unwind: Some(panic_unwind),
         c_abi: Some(c_abi),
         ok,
         notes,
     }
 }
 
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|window| window == needle)
+}
+
+fn looks_like_rust_binary(bytes: &[u8]) -> bool {
+    contains_bytes(bytes, b"rustc version")
+        || contains_bytes(bytes, b"rust_eh_personality")
+        || contains_bytes(bytes, b"panic_abort")
+        || contains_bytes(bytes, b"panic_unwind")
+        || contains_bytes(bytes, b"panicked at")
+}
+
 fn elf64_has_eh_frame(bytes: &[u8]) -> bool {
+    elf64_has_section(bytes, b".eh_frame") || elf64_has_section(bytes, b".eh_frame_hdr")
+}
+
+fn elf64_has_section(bytes: &[u8], want: &[u8]) -> bool {
     let e_shoff = match read_u64(bytes, 40) {
         Some(v) => v as usize,
         None => return false,
@@ -520,7 +563,7 @@ fn elf64_has_eh_frame(bytes: &[u8]) -> bool {
         };
         if let Some(name) = strtab.get(name_off..) {
             let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-            if &name[..end] == b".eh_frame" || &name[..end] == b".eh_frame_hdr" {
+            if &name[..end] == want {
                 return true;
             }
         }
@@ -768,6 +811,13 @@ fn honesty_json(honesty: &Honesty) -> Json {
             },
         ),
         (
+            "panic_unwind",
+            match honesty.panic_unwind {
+                Some(v) => Json::Bool(v),
+                None => Json::Null,
+            },
+        ),
+        (
             "c_abi",
             match honesty.c_abi {
                 Some(v) => Json::Bool(v),
@@ -951,9 +1001,10 @@ pub fn run(opts: &PerfOptions) -> i32 {
         }
         if honesty.inspected {
             println!(
-                "honesty: pie={} unwind={} c_abi={} ok={}",
+                "honesty: pie={} unwind={} panic_unwind={} c_abi={} ok={}",
                 honesty.pie.unwrap_or(false),
                 honesty.unwind_tables.unwrap_or(false),
+                honesty.panic_unwind.unwrap_or(false),
                 honesty.c_abi.unwrap_or(false),
                 honesty.ok
             );
@@ -1205,6 +1256,7 @@ mod tests {
         let good = inspect_honesty_bytes(&bytes);
         assert_eq!(good.pie, Some(true));
         assert_eq!(good.unwind_tables, Some(true));
+        assert_eq!(good.panic_unwind, Some(true));
         assert_eq!(good.c_abi, Some(true));
         assert!(good.ok, "{good:?}");
 
@@ -1228,5 +1280,59 @@ mod tests {
                 assert_eq!(honesty.c_abi, Some(true));
             }
         }
+    }
+
+    #[test]
+    fn abort_build_fails_honesty_and_unwind_pie_passes() {
+        let dir = std::env::temp_dir().join(format!("bloodrust-honesty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("probe.rs");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/honesty/probe.rs");
+        if fixture.is_file() {
+            std::fs::copy(&fixture, &src).unwrap();
+        } else {
+            std::fs::write(&src, "fn main() { println!(\"{}\", std::env::args().count()); }\n").unwrap();
+        }
+        let abort_bin = dir.join("abort");
+        let unwind_bin = dir.join("unwind");
+        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| String::from("rustc"));
+        let abort = std::process::Command::new(&rustc)
+            .args([
+                src.to_str().unwrap(),
+                "-C",
+                "panic=abort",
+                "-C",
+                "relocation-model=pic",
+                "-C",
+                "strip=symbols",
+                "-o",
+                abort_bin.to_str().unwrap(),
+            ])
+            .status();
+        let unwind = std::process::Command::new(&rustc)
+            .args([
+                src.to_str().unwrap(),
+                "-C",
+                "panic=unwind",
+                "-C",
+                "relocation-model=pic",
+                "-C",
+                "strip=symbols",
+                "-o",
+                unwind_bin.to_str().unwrap(),
+            ])
+            .status();
+        if abort.ok().is_some_and(|s| s.success()) && unwind.ok().is_some_and(|s| s.success()) {
+            let abort_h = inspect_honesty(&abort_bin);
+            let unwind_h = inspect_honesty(&unwind_bin);
+            assert!(abort_h.inspected, "{abort_h:?}");
+            assert!(!abort_h.ok, "panic=abort build must fail honesty: {abort_h:?}");
+            assert_eq!(abort_h.panic_unwind, Some(false), "{abort_h:?}");
+            assert!(unwind_h.ok, "panic=unwind PIE build must pass honesty: {unwind_h:?}");
+            assert_eq!(unwind_h.pie, Some(true));
+            assert_eq!(unwind_h.panic_unwind, Some(true));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

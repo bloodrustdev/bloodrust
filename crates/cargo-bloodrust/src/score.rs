@@ -423,8 +423,12 @@ fn release_profile(c: &Corpus) -> Criterion {
         .then(|| String::from("codegen-units = 1"));
     let abort = profs
         .iter()
-        .any(|p| profile_str(p, "panic").as_deref() == Some("abort"))
-        .then(|| String::from("panic = \"abort\""));
+        .any(|p| profile_str(p, "panic").as_deref() == Some("abort"));
+    let unwind = (!abort
+        && profs
+            .iter()
+            .any(|p| profile_str(p, "panic").as_deref() == Some("unwind")))
+    .then(|| String::from("panic = \"unwind\""));
     let has_bloodrust_profile = c.manifests.iter().any(|(_, m)| {
         m.get("profile")
             .and_then(Value::as_table)
@@ -472,12 +476,16 @@ fn release_profile(c: &Corpus) -> Criterion {
                 "Add codegen-units = 1 to [profile.release] or [profile.bloodrust].",
             ),
             check(
-                "panic_abort",
+                "panic_unwind",
                 4,
-                abort,
-                "no profile sets panic = \"abort\"",
+                unwind,
+                if abort {
+                    "a profile sets panic = \"abort\", which fails the honesty gate"
+                } else {
+                    "no profile sets panic = \"unwind\""
+                },
                 "cargo bloodrust init --write-profiles",
-                "Add panic = \"abort\" to the release profile unless the project relies on unwinding or catch_unwind.",
+                "Set panic = \"unwind\" on [profile.bloodrust] so the honesty gate can verify real unwind capability.",
             ),
             check(
                 "native_cpu_or_pgo_bolt",

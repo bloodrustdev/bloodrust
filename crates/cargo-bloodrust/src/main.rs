@@ -30,6 +30,7 @@ mod toml;
 mod tool;
 mod util;
 mod vsblood;
+mod worktree;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -61,6 +62,7 @@ COMMANDS:
     query    Fast AST workspace inspection for coding agents (symbols, impls, callers, unsafe, deps)
     skill    Install the official bloodrust agent skill (alias: init-skill)
     cache    Multi-agent shared compile cache (sccache / shared target / tmpfs) status and apply
+    worktree Shared dependency cache across git worktrees (init, status, clean)
     score    Score any Rust workspace against the bloodrust criteria (0-100, tier, JSON)
     prompt   Print a ready-to-paste prompt to audit or rewrite a repo in bloodrust
     ci-preset Fast cold CI release profile, config preset and optional benchmark
@@ -90,8 +92,8 @@ Options:
     --no-cranelift   Skip Cranelift even when nightly supports it
     --minimal-debug  Set [profile.dev] debug = 0 instead of \"line-tables-only\"
     --wasm           Add the size-first wasm32-unknown-unknown target snippet
-    --write-profiles Append [profile.release], [profile.bloodrust] and
-                     [profile.bloodrust-wasm] to Cargo.toml
+    --write-profiles Append [profile.release], [profile.bloodrust],
+                     [profile.bloodrust-wasm] and [profile.release-dev] to Cargo.toml
 ";
 
 const GATE_HELP: &str = "\
@@ -182,6 +184,7 @@ Options:
                      (with --apply, measures before and after and prints deltas)
     --cranelift-dev  Emit the fallback-safe Cranelift dev helper preset
     --preset NAME    Dev loop preset: cranelift-dev or dev-fast
+    --size           Honest size settings: strip, LTO, codegen-units=1, unwind, PIE
 ";
 
 const HOT_AUDIT_HELP: &str = "\
@@ -351,6 +354,23 @@ Options:
     --dry-run          With --apply, print planned writes only
     --json             Emit one compact bloodrust-cache/v1 object on stdout
     --print-env        Print shell export lines for eval (agent-friendly)
+    --worktree         Alias for `cargo bloodrust worktree status`
+";
+
+const WORKTREE_HELP: &str = "\
+cargo bloodrust worktree <init|setup|status|clean> [options]
+
+Shared dependency/target cache for teams running many git worktrees on one machine.
+`init` (alias `setup`) wires a repo-wide CARGO_TARGET_DIR, sccache when installed,
+a flock lock-safe cargo wrapper, and [profile.release-dev] for fast edit loops.
+`status` measures per-worktree target/ bytes versus the shared cache.
+`clean` removes stale per-worktree target/ dirs and keeps the shared cache.
+
+Options:
+    --path DIR       Workspace or worktree directory (default: .)
+    --json           Emit one compact bloodrust-worktree/v1 object on stdout
+    --dry-run        Preview init/clean without writing or deleting
+    --force          Allow clean before the shared cache is configured
 ";
 
 const CI_PRESET_HELP: &str = "\
@@ -395,7 +415,7 @@ const PERF_HELP: &str = "\
 cargo bloodrust perf [--cmd CMD | --bin PATH [-- ARG...] | -- ARG...] [options]
 
 Runs a target command and prints the three-number bloodrust receipt:
-binary size (with a PIE + unwind-table + standard C ABI honesty check),
+binary size (with a PIE + panic=unwind + standard C ABI honesty check),
 peak RAM (max RSS), and execution speed (median and p95 wall time).
 On Linux, collects `perf stat` hardware counters when they are available
 and diagnoses bottlenecks (IPC, L1d/LLC miss rate, branch mispredict rate,
@@ -406,7 +426,7 @@ never fabricated.
 
 Options:
     --cmd CMD        Shell command to profile
-    --bin PATH       Binary to profile (honesty check uses this path)
+    --bin PATH       Binary to profile (honesty check uses this path; panic=abort fails)
     --runs N         Timed runs, median and p95 reported (default: 5)
     --warmup N       Untimed warmup runs (default: 1)
     --path DIR       Working directory (default: .)
@@ -423,7 +443,7 @@ the inspected project is never built or run.
 
 Criteria (weights):
     1. dev_loop            Fast dev loop: Cranelift or wild/mold/lld, split debuginfo (15)
-    2. release_profile     lto thin/fat, codegen-units = 1, panic = abort, native/PGO/BOLT (20)
+    2. release_profile     lto thin/fat, codegen-units = 1, panic = unwind, native/PGO/BOLT (20)
     3. verification_gates  bloodrust.toml or CI Miri, unsafe discipline, oracle tests (20)
     4. hot_path_allocator  allocator or zero-alloc hot paths, bench harness (15)
     5. blood_kernels       optional blood-kernels feature, oracle-verified FFI harness (10)
@@ -490,6 +510,7 @@ fn dispatch(args: &[String]) -> i32 {
                     "query" => print!("{QUERY_HELP}"),
                     "skill" | "init-skill" => print!("{SKILL_HELP}"),
                     "cache" => print!("{CACHE_HELP}"),
+                    "worktree" => print!("{WORKTREE_HELP}"),
                     "score" => print!("{SCORE_HELP}"),
                     "prompt" => print!("{PROMPT_HELP}"),
                     "ci-preset" => print!("{CI_PRESET_HELP}"),
@@ -521,6 +542,7 @@ fn dispatch(args: &[String]) -> i32 {
         "query" => query::run_query(rest),
         "skill" | "init-skill" => run_skill(rest),
         "cache" => run_cache(rest),
+        "worktree" => run_worktree(rest),
         "score" => run_score(rest),
         "prompt" => run_prompt(rest),
         "ci-preset" => run_ci_preset(rest),
@@ -810,6 +832,7 @@ fn run_slim(args: &[String]) -> i32 {
                 }
                 Err(err) => return usage_error(&err, SLIM_HELP),
             },
+            "--size" => opts.size = true,
             other => return usage_error(&format!("unknown option `{other}`"), SLIM_HELP),
         }
     }
@@ -1110,7 +1133,68 @@ fn run_skill(args: &[String]) -> i32 {
     skill::run(&opts)
 }
 
+fn run_worktree(args: &[String]) -> i32 {
+    let mut opts = worktree::WorktreeOptions::default();
+    let mut reader = ArgReader::new(args);
+    while let Some(arg) = reader.next() {
+        let (flag, inline) = split_flag(arg);
+        match flag {
+            "-h" | "--help" => {
+                print!("{WORKTREE_HELP}");
+                return 0;
+            }
+            "init" | "setup" if opts.action == worktree::WorktreeAction::Status && !opts.saw_action => {
+                opts.action = worktree::WorktreeAction::Init;
+                opts.saw_action = true;
+            }
+            "status" if !opts.saw_action => {
+                opts.action = worktree::WorktreeAction::Status;
+                opts.saw_action = true;
+            }
+            "clean" if !opts.saw_action => {
+                opts.action = worktree::WorktreeAction::Clean;
+                opts.saw_action = true;
+            }
+            "--path" | "--dir" => match reader.value_for(flag, inline) {
+                Ok(value) => opts.path = PathBuf::from(value),
+                Err(err) => return usage_error(&err, WORKTREE_HELP),
+            },
+            "--json" => opts.json = true,
+            "--dry-run" => opts.dry_run = true,
+            "--force" => opts.force = true,
+            other => return usage_error(&format!("unknown option `{other}`"), WORKTREE_HELP),
+        }
+    }
+    worktree::run(&opts)
+}
+
 fn run_cache(args: &[String]) -> i32 {
+    if args.iter().any(|arg| arg == "--worktree") {
+        let mut wt = worktree::WorktreeOptions {
+            action: worktree::WorktreeAction::Status,
+            saw_action: true,
+            ..worktree::WorktreeOptions::default()
+        };
+        let mut reader = ArgReader::new(args);
+        while let Some(arg) = reader.next() {
+            let (flag, inline) = split_flag(arg);
+            match flag {
+                "--worktree" | "--shared-cache" => {}
+                "--path" | "--dir" => match reader.value_for(flag, inline) {
+                    Ok(value) => wt.path = PathBuf::from(value),
+                    Err(err) => return usage_error(&err, CACHE_HELP),
+                },
+                "--json" => wt.json = true,
+                "--apply" => {
+                    wt.action = worktree::WorktreeAction::Init;
+                }
+                "--dry-run" => wt.dry_run = true,
+                "--print-env" | "--ci-ram" | "--min-ram-mib" => {}
+                other => return usage_error(&format!("unknown option `{other}`"), CACHE_HELP),
+            }
+        }
+        return worktree::run(&wt);
+    }
     let mut opts = agent_cache::CacheCommandOptions::default();
     let mut reader = ArgReader::new(args);
     while let Some(arg) = reader.next() {
@@ -1370,6 +1454,7 @@ mod tests {
         assert_eq!(dispatch(&["skill".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["query".to_owned(), "nope".to_owned()]), 2);
         assert_eq!(dispatch(&["cache".to_owned(), "--help".to_owned()]), 0);
+        assert_eq!(dispatch(&["worktree".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["ci-preset".to_owned(), "--help".to_owned()]), 0);
         assert_eq!(dispatch(&["cache".to_owned(), "--bogus".to_owned()]), 2);
         assert_eq!(
