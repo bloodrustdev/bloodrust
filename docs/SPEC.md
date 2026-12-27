@@ -11,6 +11,8 @@ Options take a value as `--flag value` or `--flag=value`.
 | `audit` | `--dir PATH`, `--json`, `--strict` |
 | `bench` | `--config PATH`, `--json OUT`, `--markdown OUT`, `--runs N`, `--vs-blood`, `--ci-cost` |
 | `perf` | `--cmd CMD`, `--bin PATH`, `--runs N`, `--warmup N`, `--path DIR`, `--json`, `-- ARG...` |
+| `slim` | `--path DIR`, `--json`, `--apply`, `--dry-run`, `--measure`, `--cranelift-dev`, `--preset NAME`, `--size` |
+| `worktree` | `init`/`setup`/`status`/`clean`, `--path DIR`, `--json`, `--dry-run`, `--force` |
 
 Exit codes:
 
@@ -31,9 +33,11 @@ toolchain.
 
 `--write-profiles` appends the missing blocks from `[profile.release]`
 (`lto = "thin"`, `debug = 0`, `strip = "symbols"`), `[profile.bloodrust]`
-(`lto = "fat"`, `codegen-units = 1`, `panic = "abort"`, `strip = "symbols"`) and
+(`lto = "fat"`, `codegen-units = 1`, `panic = "unwind"`, `strip = "symbols"`),
 `[profile.bloodrust-wasm]` (`opt-level = "z"`, `lto = "fat"`, `codegen-units = 1`,
-`panic = "abort"`, `strip = true`) to `Cargo.toml`; otherwise they are printed.
+`panic = "unwind"`, `strip = true`) and `[profile.release-dev]`
+(`inherits = "release"`, `incremental = true`, `lto = false`) to `Cargo.toml`;
+otherwise they are printed.
 
 ## `bloodrust.toml`
 

@@ -31,7 +31,7 @@ cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust
 2. Scaffold: `cargo bloodrust init --write-profiles --json` (use `--dry-run` first to see the diff).
 3. Work through `next_actions` from the score output, highest weight first:
    - dev_loop: fast linker (wild, mold or lld) and split-debuginfo in `.cargo/config.toml`.
-   - release_profile: `lto`, `codegen-units = 1`, `panic = "abort"`, native CPU or PGO/BOLT.
+   - release_profile: `lto`, `codegen-units = 1`, `panic = "unwind"`, native CPU or PGO/BOLT.
    - verification_gates: `bloodrust.toml`, unsafe discipline, differential oracle tests.
    - hot_path_allocator: fast allocator or arenas, benchmark harness.
    - blood_kernels: optional `blood-kernels` feature with an oracle-verified C-FFI harness.
@@ -46,7 +46,7 @@ cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust
 | Criterion | Weight | Passes when |
 | --- | --- | --- |
 | dev_loop | 15 | Cranelift or wild/mold/lld linker, and split-debuginfo or reduced dev debug info |
-| release_profile | 20 | lto thin/fat, codegen-units = 1, panic = abort, native CPU / PGO / BOLT hook |
+| release_profile | 20 | lto thin/fat, codegen-units = 1, panic = unwind, native CPU / PGO / BOLT hook |
 | verification_gates | 20 | bloodrust.toml or CI Miri/gate, unsafe discipline, differential oracle tests |
 | hot_path_allocator | 15 | fast allocator or zero-alloc hot paths, and a benchmark harness |
 | blood_kernels | 10 | optional blood-kernels feature or FFI bridge, and oracle-verified FFI harness |

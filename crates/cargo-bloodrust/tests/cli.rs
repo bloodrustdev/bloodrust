@@ -182,6 +182,9 @@ fn init_scaffolds_and_keeps_existing_files_without_force() {
     assert!(manifest.contains("lto = \"thin\""), "{manifest}");
     assert!(manifest.contains("[profile.bloodrust]"), "{manifest}");
     assert!(manifest.contains("[profile.bloodrust-wasm]"), "{manifest}");
+    assert!(manifest.contains("[profile.release-dev]"), "{manifest}");
+    assert!(manifest.contains("panic = \"unwind\""), "{manifest}");
+    assert!(!manifest.contains("panic = \"abort\""), "{manifest}");
 
     project.write("bloodrust.toml", "# mine\n");
     assert_code(&project.run(&["init", "--write-profiles"]), 0);
@@ -1610,4 +1613,48 @@ fn prompt_prints_single_line_for_each_mode() {
 
     let bad = project.run(&["prompt", "--mode", "nope"]);
     assert_code(&bad, 2);
+}
+
+#[test]
+fn slim_size_apply_writes_unwind_and_never_abort() {
+    let project = Project::new("slim-size");
+    project
+        .write(
+            "Cargo.toml",
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[profile.release]\npanic = \"abort\"\n",
+        )
+        .write("src/lib.rs", "pub fn n() -> u32 { 1 }\n")
+        .write(
+            "Cargo.lock",
+            "[[package]]\nname = \"regex\"\nversion = \"1.10.0\"\n",
+        );
+    let preview = project.run(&["slim", "--size"]);
+    assert_code(&preview, 0);
+    assert!(stdout(&preview).contains("panic = \"unwind\""), "{}", stdout(&preview));
+    let out = project.run(&["slim", "--size", "--apply"]);
+    assert_code(&out, 0);
+    let manifest = project.read("Cargo.toml");
+    assert!(manifest.contains("panic = \"unwind\""), "{manifest}");
+    assert!(!manifest.contains("panic = \"abort\""), "{manifest}");
+    assert!(manifest.contains("strip = \"symbols\""), "{manifest}");
+    assert!(manifest.contains("codegen-units = 1"), "{manifest}");
+    assert!(!manifest.contains("relocation-model"), "{manifest}");
+}
+
+#[test]
+fn worktree_help_and_status_json() {
+    let project = Project::new("worktree-status");
+    project
+        .write("Cargo.toml", MANIFEST)
+        .write("src/lib.rs", "pub fn n() -> u32 { 1 }\n");
+    let help = project.run(&["worktree", "--help"]);
+    assert_code(&help, 0);
+    assert!(stdout(&help).contains("worktree"));
+    let status = project.run(&["worktree", "status", "--json"]);
+    assert_code(&status, 0);
+    let json = stdout(&status);
+    assert_valid_json(&json);
+    assert!(json.contains("\"schema\":\"bloodrust-worktree/v1\""), "{json}");
+    assert!(json.contains("\"disk_saved_bytes\""), "{json}");
+    assert!(json.contains("\"backend\""), "{json}");
 }

@@ -41,7 +41,7 @@ Tiers: Baseline 0-39, Iron 40-69, Crimson 70-89, Overlord 90-100.
 ## The six bloodrust criteria
 
 1. `dev_loop` (15): Cranelift dev backend or a wild/mold/lld fast linker, plus split-debuginfo or reduced dev debug info.
-2. `release_profile` (20): `lto = "thin"` or `"fat"`, `codegen-units = 1`, `panic = "abort"`, and a `target-cpu=native` preset, `[profile.bloodrust]`, or PGO/BOLT hook.
+2. `release_profile` (20): `lto = "thin"` or `"fat"`, `codegen-units = 1`, `panic = "unwind"`, and a `target-cpu=native` preset, `[profile.bloodrust]`, or PGO/BOLT hook.
 3. `verification_gates` (20): `bloodrust.toml` or CI running Miri or the bloodrust gate, forbid/deny unsafe discipline or a required `// SAFETY:` comment audit, and differential oracle tests.
 4. `hot_path_allocator` (15): a fast allocator (jemalloc, mimalloc) or zero-alloc hot paths (arenas), plus a criterion/divan/perfgate harness, `benches/`, or a bloodrust `[bench]`.
 5. `blood_kernels` (10): an optional `blood-kernels` feature or Blood C-FFI bridge, plus an oracle-verified FFI harness (`[blood]` or `[arena]` in bloodrust.toml, parity tests).
