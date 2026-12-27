@@ -66,11 +66,8 @@ impl<T, U> MapGuard<T, U> {
     /// The ranges described on [`MapGuard`] must hold, and `ptr` must be
     /// aligned for both `T` and `U`.
     unsafe fn drop_live(&mut self) {
-        // SAFETY: `buf[0..written]` holds initialised `U` values that nothing
-        // else will drop (the source `Vec<T>` was forgotten). `ptr` is aligned
-        // for `U` because the caller checked `align_of::<T>() == align_of::<U>()`,
-        // and `written <= len`, so the range lies inside the allocation (for
-        // ZSTs the pointer is dangling but well aligned, which is valid).
+        // SAFETY: `buf[0..written]` holds uniquely owned initialised `U` values
+        // within the allocation and `ptr` is aligned for `U` (ZSTs use aligned dangling ptr).
         unsafe {
             let out = ptr::slice_from_raw_parts_mut(self.ptr.cast::<U>(), self.written);
             ptr::drop_in_place(out);
@@ -92,15 +89,14 @@ impl<T, U> MapGuard<T, U> {
     /// `ptr` and `cap` must come from `Vec::into_raw_parts` on a `Vec<T>`
     /// whose allocation has not been freed, and `size_of::<T>() == size_of::<U>()`
     /// with equal alignment.
+    // SAFETY: caller guarantees `ptr`/`cap` belong to an unfreed `Vec<T>` with matching `U` layout.
     unsafe fn free(&mut self) {
         if size_of::<T>() == 0 || self.cap == 0 {
             // ZSTs never allocate, and a zero-capacity Vec owns no allocation.
             return;
         }
-        // SAFETY: `cap * size_of::<T>()` cannot overflow `isize` because the
-        // allocation came from a live `Vec<T>`, so the layout is valid. It is
-        // the same layout the Vec was allocated with (equal size and alignment
-        // for `U`), and `ptr` is the original allocation pointer.
+        // SAFETY: `ptr` and `cap * size_of::<T>()` match the live `Vec<T>` allocation
+        // layout (valid non-overflowing size and equal alignment for `U`).
         unsafe {
             let layout = Layout::from_size_align_unchecked(self.cap * size_of::<T>(), align_of::<T>());
             std::alloc::dealloc(self.ptr, layout);
@@ -141,10 +137,8 @@ fn map_vec_in_place<T, U, F: FnMut(T) -> U>(vec: Vec<T>, mut f: F) -> Vec<U> {
 
     let mut i = 0;
     while i < len {
-        // SAFETY: `i < len`, so `ptr.add(i)` points at an initialised `T`
-        // owned by the forgotten vector. It is read exactly once: `guard.read`
-        // is advanced past it before `f` runs, so if `f` unwinds the guard
-        // does not drop it again (`f` drops its own argument while unwinding).
+        // SAFETY: `i < len` points at an initialised `T` owned by the forgotten vector;
+        // `guard.read` advances before `f` runs so it cannot be double-dropped on unwind.
         let value = unsafe { ptr.add(i).read() };
         guard.read = i + 1;
         let mapped = f(value);
@@ -156,12 +150,9 @@ fn map_vec_in_place<T, U, F: FnMut(T) -> U>(vec: Vec<T>, mut f: F) -> Vec<U> {
         i += 1;
     }
 
-    // SAFETY: every element `0..len` now holds an initialised `U`, `len <= cap`,
-    // and `ptr`/`cap` describe the original `Vec<T>` allocation, which is a
-    // valid `Vec<U>` allocation because size and alignment match (ZSTs keep
-    // the dangling aligned pointer and `cap == usize::MAX`). The guard is
-    // disarmed so ownership moves wholly into the new vector.
     let _guard = ManuallyDrop::new(guard);
+    // SAFETY: `0..len` holds initialised `U` (`len <= cap`), `ptr`/`cap` match `Vec<U>`'s
+    // layout (same size/align as `T`; ZSTs keep aligned dangling ptr), and `guard` is disarmed.
     unsafe { Vec::from_raw_parts(ptr.cast::<U>(), len, cap) }
 }
 
@@ -489,19 +480,15 @@ impl<T> Drop for SameGuard<'_, T> {
         let hole = self.read - self.written;
         let tail = self.len - self.read;
         if hole != 0 && tail != 0 {
-            // SAFETY: source `buf[read..len]` and destination
-            // `buf[written..written + tail]` are within the allocation and do
-            // not overlap because `written < read` when `hole != 0`. The
-            // destination slots are uninitialised or already moved from.
+            // SAFETY: `buf[read..len]` and `buf[written..written + tail]` are in bounds,
+            // with destination slots uninitialised/moved-from (`ptr::copy` handles overlap).
             unsafe {
                 ptr::copy(self.ptr.add(self.read), self.ptr.add(self.written), tail);
             }
         }
         let live = self.written + tail;
-        // SAFETY: `buf[0..live]` holds `written` new values followed by `tail`
-        // old values, all initialised `T`, and `live <= len <= capacity`.
-        // Restoring the length hands them to the Vec, which drops them once
-        // when the buffer is dropped.
+        // SAFETY: `buf[0..live]` holds `written + tail` initialised `T` values
+        // (`live <= len <= capacity`), handed back to `Vec` for single drop.
         unsafe { self.vec.set_len(live) };
     }
 }

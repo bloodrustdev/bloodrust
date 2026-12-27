@@ -133,11 +133,8 @@ impl RequestRegion {
     pub fn alloc<T>(&mut self, value: T) -> &mut T {
         let slot = self.alloc_bytes(size_of::<T>(), align_of::<T>());
         let ptr = slot.as_mut_ptr().cast::<T>();
-        // SAFETY: `slot` holds `size_of::<T>()` initialised bytes, is aligned
-        // to `align_of::<T>()`, and is exclusively borrowed from the arena, so
-        // writing `T` is in bounds and aligned and the returned reference is
-        // unique. For ZSTs the pointer is dangling but aligned, which `write`
-        // accepts because it does not access memory.
+        // SAFETY: `slot` has `size_of::<T>()` bytes aligned to `align_of::<T>()`
+        // and is uniquely borrowed from the arena (ZST writes use a dangling aligned ptr).
         unsafe {
             ptr.write(value);
             &mut *ptr
@@ -155,10 +152,8 @@ impl RequestRegion {
             .expect("region slice allocation overflow");
         let slot = self.alloc_bytes(bytes, align_of::<T>());
         let dst = slot.as_mut_ptr().cast::<T>();
-        // SAFETY: `slot` has `src.len() * size_of::<T>()` bytes and is aligned
-        // for `T`. `src` and `dst` do not overlap because `dst` is inside the
-        // arena. `T: Copy`, so a bitwise copy yields valid `T` values. ZST
-        // copies touch no memory and only require aligned pointers.
+        // SAFETY: `slot` has `src.len() * size_of::<T>()` aligned bytes inside the
+        // arena (non-overlapping with `src`), and `T: Copy` (ZST copies touch no memory).
         unsafe {
             ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len());
             core::slice::from_raw_parts_mut(dst, src.len())

@@ -23,6 +23,7 @@ struct Counting;
 // arguments it received, and only adds relaxed atomic counters, so the
 // allocator upholds the `GlobalAlloc` contract exactly as `System` does.
 unsafe impl GlobalAlloc for Counting {
+    // SAFETY: caller upholds GlobalAlloc::alloc preconditions; forwards to System.
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Ordering::Relaxed);
         ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
@@ -30,6 +31,7 @@ unsafe impl GlobalAlloc for Counting {
         unsafe { System.alloc(layout) }
     }
 
+    // SAFETY: caller upholds GlobalAlloc::alloc_zeroed preconditions; forwards to System.
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Ordering::Relaxed);
         ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
@@ -37,6 +39,7 @@ unsafe impl GlobalAlloc for Counting {
         unsafe { System.alloc_zeroed(layout) }
     }
 
+    // SAFETY: caller upholds GlobalAlloc::realloc preconditions; forwards to System.
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         ALLOCS.fetch_add(1, Ordering::Relaxed);
         ALLOC_BYTES.fetch_add(new_size, Ordering::Relaxed);
@@ -45,6 +48,7 @@ unsafe impl GlobalAlloc for Counting {
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 
+    // SAFETY: caller upholds GlobalAlloc::dealloc preconditions; forwards to System.
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         // SAFETY: `ptr` was allocated by this allocator through `System` with `layout`.
         unsafe { System.dealloc(ptr, layout) }
