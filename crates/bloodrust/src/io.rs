@@ -122,9 +122,12 @@ impl MappedFile {
     /// on Linux. Empty files return an empty mapping without calling `mmap`.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, IoError> {
         let path = path.as_ref();
-        if cfg!(all(target_os = "linux", not(miri))) {
+        #[cfg(all(target_os = "linux", not(miri), any(target_arch = "x86_64", target_arch = "aarch64")))]
+        {
             sys::map_file(path)
-        } else {
+        }
+        #[cfg(not(all(target_os = "linux", not(miri), any(target_arch = "x86_64", target_arch = "aarch64"))))]
+        {
             let bytes = std::fs::read(path)?;
             Ok(Self {
                 ptr: core::ptr::null_mut(),
@@ -437,20 +440,19 @@ mod sys {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(miri))]
     use super::*;
+    #[cfg(not(miri))]
     use std::io::Write;
 
+    #[cfg(not(miri))]
     fn temp_path(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "bloodrust-io-{}-{}-{name}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ))
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::env::temp_dir().join(format!("bloodrust-io-{}-{id}-{name}", std::process::id()))
     }
 
+    #[cfg(not(miri))]
     fn write_temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
         let path = temp_path(name);
         let mut file = File::create(&path).expect("create temp");
@@ -458,6 +460,7 @@ mod tests {
         path
     }
 
+    #[cfg(not(miri))]
     #[test]
     fn mmap_matches_std_fs_read() {
         let payload: Vec<u8> = (0..10_000).map(|i| (i % 251) as u8).collect();
@@ -472,6 +475,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(not(miri))]
     #[test]
     fn empty_file_maps_to_empty_slice() {
         let path = write_temp("empty", b"");
@@ -482,6 +486,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(not(miri))]
     #[test]
     fn sequential_read_matches_std_fs_read() {
         let payload: Vec<u8> = (0..200_000).map(|i| (i % 199) as u8).collect();
@@ -496,6 +501,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    #[cfg(not(miri))]
     #[test]
     fn sequential_empty_and_zero_batch() {
         let path = write_temp("seq-empty", b"");

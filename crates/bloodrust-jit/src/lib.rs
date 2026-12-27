@@ -448,6 +448,7 @@ pub(crate) mod native {
 
     impl JitCode {
         /// Calls the generated `(columns, rows, out) -> rows` function.
+        // SAFETY: `self` owns a complete RX mapping of the emitted predicate.
         pub unsafe fn run(&self, columns: *const *const u8, rows: usize, out: *mut u8) -> usize {
             // SAFETY: the mapping holds a complete function emitted by
             // `compile`, made read-execute before being exposed, with the
@@ -460,6 +461,7 @@ pub(crate) mod native {
         }
 
         /// Calls a generated `(data, rows, out) -> rows` scan function.
+        // SAFETY: `self` owns a complete RX mapping of the emitted scan.
         pub unsafe fn run_scan(&self, data: *const u8, rows: usize, out: *mut u8) -> usize {
             type ScanFn = unsafe extern "C" fn(*const u8, usize, *mut u8) -> usize;
             // SAFETY: the mapping holds a complete scan function emitted by
@@ -471,6 +473,7 @@ pub(crate) mod native {
         }
 
         /// Calls a generated `(bytes, records, outs) -> records` decoder.
+        // SAFETY: `self` owns a complete RX mapping of the emitted decoder.
         pub unsafe fn run_decode(&self, bytes: *const u8, records: usize, outs: *const *mut u8) -> usize {
             type DecodeFn = unsafe extern "C" fn(*const u8, usize, *const *mut u8) -> usize;
             // SAFETY: the mapping holds a complete decoder emitted by `decode`,
