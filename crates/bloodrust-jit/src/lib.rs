@@ -739,6 +739,8 @@ pub(crate) mod native {
 
     impl PipelineCode {
         /// Calls the generated `(columns, rows, out)` pipeline function.
+        // SAFETY: caller must pass validated column pointers with `rows`
+        // elements each and an `out` buffer of `2 * aggs.len()` `i64`s.
         pub unsafe fn run(&self, columns: *const *const u8, rows: usize, out: *mut i64) {
             type PipelineFn = unsafe extern "C" fn(*const *const u8, usize, *mut i64);
             // SAFETY: the mapping holds a complete function emitted by

@@ -347,12 +347,9 @@ impl CompiledPipeline {
         }
         let pointers: Vec<*const u8> = batch.columns.iter().map(ColumnData::data_ptr).collect();
         let mut out = vec![0i64; aggs.len() * SLOTS_PER_AGG];
-        // SAFETY: validation checked that every column referenced by the
-        // filter or an aggregate exists, has the expected kind and at least
-        // `batch.rows` elements; `pointers` holds one pointer per batch
-        // column; `out` holds `2 * aggs.len()` writable `i64` slots, which is
-        // the layout the emitted epilogue writes. `rows > 0`, so every column
-        // pointer addresses at least one element.
+        // SAFETY: `validate` verified column kinds and lengths (`rows > 0`);
+        // `pointers` has one entry per column and `out` has `2 * aggs.len()`
+        // writable `i64` slots matching the emitted epilogue layout.
         unsafe { code.run(pointers.as_ptr(), batch.rows, out.as_mut_ptr()) };
         let mut count = Vec::with_capacity(aggs.len());
         let mut vals = Vec::with_capacity(aggs.len());
