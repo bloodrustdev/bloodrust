@@ -1,0 +1,9 @@
+# bloodrust dev loop preset. See https://bloodrust.dev
+# Fast linker: uncomment for your host once wild, mold or lld is installed.
+# [target.x86_64-unknown-linux-gnu]
+# rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+
+[profile.dev]
+# Minimal debug info keeps incremental builds and links fast.
+debug = "line-tables-only"
+split-debuginfo = "unpacked"
