@@ -1,0 +1,27 @@
+namespace fast;
+
+fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Bad, std.sys.IoError, std.Malformed } {
+    if args.len() < 3 || args[1] != "-o" || args.len() > 4 || (args.len() == 4 && args[3] != "--stats") {
+        fail bad("usage: blood-llvm INPUT.ll -o OUTPUT.o [--stats]")
+    }
+    let start = std.perf.now_ns()
+    let source = std.sys.Fs.read_text(args[0])?
+    let obj = compile(source)?
+    let data = elf(obj)?
+    std.sys.Fs.write(args[2], data)?
+    let us = (std.perf.now_ns() - start) / 1000
+    if args.len() == 4 {
+        std.sys.Stdio.eprintln("instructions=${obj.count} code_bytes=${obj.code.len()} compile_us=$us")
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        run(std.os.args())?
+        0
+    } catch {
+        Bad.Msg { text } => { std.sys.Stdio.eprintln(text); 2 },
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("invalid UTF-8"); 2 },
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("file error"); 2 },
+    }
+}
