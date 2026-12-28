@@ -1,6 +1,6 @@
-//! `cargo-bloodrust`: the proof-gate CLI for the bloodrust toolkit.
-//!
-//! Works as `bloodrust <command>`, `cargo-bloodrust <command>` and `cargo bloodrust <command>`.
+// `cargo-bloodrust`: the proof-gate CLI for the bloodrust toolkit.
+//
+// Works as `bloodrust <command>`, `cargo-bloodrust <command>` and `cargo bloodrust <command>`.
 
 mod agent_cache;
 mod audit;
