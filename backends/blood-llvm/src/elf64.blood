@@ -29,9 +29,13 @@ fn elf(o: Object) -> Vec<u8> fails { Bad } {
     while b.len() < 16 { b.push(0) }
     emit(mut b,[1,0,62,0,1,0,0,0])
     while b.len() < 52 { b.push(0) }
-    emit(mut b,[64,0,0,0,0,0,64,0,7,0,5,0])
+    emit(mut b,[64,0,0,0,0,0,64,0,9,0,5,0])
     emit(mut b,o.code)
     pad(mut b)
+    let data = b.len()
+    emit(mut b,o.data)
+    let ro = b.len()
+    emit(mut b,o.ro)
     let sym = b.len()
     for i in 0..24 { b.push(0) }
     let names: Vec<u8> = [0]
@@ -39,8 +43,8 @@ fn elf(o: Object) -> Vec<u8> fails { Bad } {
     for s in o.symbols {
         ids.insert(s.name.clone(),(b.len()-sym)/24)
         le(mut b,string_entry(mut names,s.name[1..s.name.len()]),4)
-        emit(mut b,[18,0])
-        le(mut b,if s.defined { 1 } else { 0 },2)
+        emit(mut b,[if s.section >= 7 { 17 } else { 18 },0])
+        le(mut b,s.section,2)
         le(mut b,s.start,8)
         le(mut b,s.size,8)
     }
@@ -50,6 +54,14 @@ fn elf(o: Object) -> Vec<u8> fails { Bad } {
         if id == 0 { fail bad("undeclared callee ${c.target}") }
         le(mut b,c.at,8)
         le(mut b,4,4) // R_X86_64_PLT32
+        le(mut b,id,4)
+        le(mut b,0xfffffffffffffffc,8)
+    }
+    for c in o.refs {
+        let id = ids.lookup(c.target).unwrap_or(0)
+        if id == 0 { fail bad("undefined global ${c.target}") }
+        le(mut b,c.at,8)
+        le(mut b,2,4) // R_X86_64_PC32
         le(mut b,id,4)
         le(mut b,0xfffffffffffffffc,8)
     }
@@ -63,6 +75,8 @@ fn elf(o: Object) -> Vec<u8> fails { Bad } {
     let strings_name = string_entry(mut b,".strtab") - sh
     let sections = string_entry(mut b,".shstrtab") - sh
     let stack = string_entry(mut b,".note.GNU-stack") - sh
+    let writable = string_entry(mut b,".data") - sh
+    let readonly = string_entry(mut b,".rodata") - sh
     let length = b.len()-sh
     pad(mut b)
     let table = b.len()
@@ -74,5 +88,7 @@ fn elf(o: Object) -> Vec<u8> fails { Bad } {
     section(mut b,strings_name,3,0,strings,names.len(),0,0,1,0)
     section(mut b,sections,3,0,sh,length,0,0,1,0)
     section(mut b,stack,1,0,table,0,0,0,1,0)
+    section(mut b,writable,1,3,data,o.data.len(),0,0,8,0)
+    section(mut b,readonly,1,2,ro,o.ro.len(),0,0,8,0)
     b
 }
