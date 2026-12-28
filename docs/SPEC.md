@@ -1,12 +1,18 @@
 # bloodrust specification, v0.1.1
 
+From the source checkout, `cargo install --path crates/cargo-bloodrust` installs
+both `bloodrust` and `cargo-bloodrust`. Use `bloodrust new my-app` to start a
+project or `bloodrust init --write-profiles` in an existing Cargo project.
+Both commands also work as `cargo bloodrust new` and `cargo bloodrust init`.
+
 ## Commands
 
-Invoked as `cargo bloodrust <command>` or `cargo-bloodrust <command>`.
+Invoked as `bloodrust <command>`, `cargo bloodrust <command>` or `cargo-bloodrust <command>`.
 Options take a value as `--flag value` or `--flag=value`.
 
 | Command | Options |
 | --- | --- |
+| `new <name>` | `--bin`, `--lib`, `--blood-kernel`, `--path DIR`, `--no-git`, `--json`, `--force`, `--dry-run` |
 | `init` | `--dir PATH`, `--dry-run`, `--force`, `--cranelift`, `--minimal-debug`, `--wasm`, `--write-profiles` |
 | `audit` | `--dir PATH`, `--json`, `--strict` |
 | `bench` | `--config PATH`, `--json OUT`, `--markdown OUT`, `--runs N`, `--vs-blood`, `--ci-cost` |

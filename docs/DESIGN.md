@@ -1,5 +1,10 @@
 # Design
 
+From the source checkout, `cargo install --path crates/cargo-bloodrust` installs
+both `bloodrust` and `cargo-bloodrust`. Use `bloodrust new my-app` to start a
+project or `bloodrust init --write-profiles` in an existing Cargo project.
+Both commands also work as `cargo bloodrust new` and `cargo bloodrust init`.
+
 ## Goals
 
 - Claims about speed and size come with a command that reproduces them.
