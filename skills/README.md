@@ -9,7 +9,7 @@ From the checkout root, run one command for your agent. These copy the three sta
 | Codex | `mkdir -p ~/.agents/skills && cp -R skills/bloodrust-* ~/.agents/skills/` |
 
 Start a fresh session in your Rust project. Install the CLI once with
-`cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust --locked`.
+`cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust --locked`.
 
 - [Audit](bloodrust-audit/SKILL.md) with "Use bloodrust-audit on the parser and rank findings by evidence."
 - [Rewrite](bloodrust-rewrite/SKILL.md) with "Use bloodrust-rewrite on the parser, keeping our MSRV."
