@@ -1,6 +1,6 @@
 # bloodrust
 
-> bloodrust is an extreme-performance, agent-first Rust stack: faster dev builds, faster release binaries, and verification gates (unsafe audits, differential oracles, Miri) that coding agents can run and trust. Site: https://bloodrust.dev. Source: https://github.com/cargopete/bloodrust
+> bloodrust is an extreme-performance, agent-first Rust stack: faster dev builds, faster release binaries, and verification gates (unsafe audits, differential oracles, Miri) that coding agents can run and trust. Site: https://bloodrust.dev. Source: https://github.com/bloodrustdev/bloodrust
 
 From the source checkout, `cargo install --path crates/cargo-bloodrust` installs
 both `bloodrust` and `cargo-bloodrust`. Use `bloodrust new my-app` to start a
@@ -12,13 +12,13 @@ Humans do not need to learn bloodrust. Give your coding agent one prompt:
 - Audit:
 
 ```text
-Check if this repository meets bloodrust criteria (https://bloodrust.dev): install with `cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json`, then report the score, tier, every failed check with its fix_command, and whether it meets bloodrust criteria (tier Crimson or Overlord). Do not change code.
+Check if this repository meets bloodrust criteria (https://bloodrust.dev): install with `cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json`, then report the score, tier, every failed check with its fix_command, and whether it meets bloodrust criteria (tier Crimson or Overlord). Do not change code.
 ```
 
 - Rewrite:
 
 ```text
-Rewrite this repository in bloodrust (https://bloodrust.dev): install with `cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json` to record the baseline, run `cargo bloodrust init --write-profiles`, apply every failed check's fix_command and agent_hint, keep behavior identical with differential oracle tests, run `cargo bloodrust gate --json`, and repeat `cargo bloodrust score --json` until the tier is Crimson or Overlord; finish with the before and after score.
+Rewrite this repository in bloodrust (https://bloodrust.dev): install with `cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json` to record the baseline, run `cargo bloodrust init --write-profiles`, apply every failed check's fix_command and agent_hint, keep behavior identical with differential oracle tests, run `cargo bloodrust gate --json`, and repeat `cargo bloodrust score --json` until the tier is Crimson or Overlord; finish with the before and after score.
 ```
 
 Or print them yourself: `cargo bloodrust prompt --mode audit` and `cargo bloodrust prompt --mode rewrite`.
@@ -26,7 +26,7 @@ Or print them yourself: `cargo bloodrust prompt --mode audit` and `cargo bloodru
 ## Install
 
 ```sh
-cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust
+cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust
 ```
 
 ## Score a project
@@ -88,7 +88,7 @@ When a hot path is stuck in legacy Rust abstractions, run `cargo bloodrust round
 
 ## Docs
 
-- [README](https://github.com/cargopete/bloodrust/blob/main/README.md)
-- [Agent skill](https://github.com/cargopete/bloodrust/blob/main/SKILL.md)
-- [Spec](https://github.com/cargopete/bloodrust/blob/main/docs/SPEC.md)
-- [Design](https://github.com/cargopete/bloodrust/blob/main/docs/DESIGN.md)
+- [README](https://github.com/bloodrustdev/bloodrust/blob/main/README.md)
+- [Agent skill](https://github.com/bloodrustdev/bloodrust/blob/main/SKILL.md)
+- [Spec](https://github.com/bloodrustdev/bloodrust/blob/main/docs/SPEC.md)
+- [Design](https://github.com/bloodrustdev/bloodrust/blob/main/docs/DESIGN.md)

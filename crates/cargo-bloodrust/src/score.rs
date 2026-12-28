@@ -970,10 +970,10 @@ pub fn prompt_text(mode: PromptMode, path: Option<&str>) -> String {
     let target = path.unwrap_or("this repository");
     match mode {
         PromptMode::Audit => format!(
-            "Check if {target} meets bloodrust criteria ({SITE}): install with `cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json`, then report the score, tier, every failed check with its fix_command, and whether it meets bloodrust criteria (tier Crimson or Overlord). Do not change code."
+            "Check if {target} meets bloodrust criteria ({SITE}): install with `cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json`, then report the score, tier, every failed check with its fix_command, and whether it meets bloodrust criteria (tier Crimson or Overlord). Do not change code."
         ),
         PromptMode::Rewrite => format!(
-            "Rewrite {target} in bloodrust ({SITE}): install with `cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json` to record the baseline, run `cargo bloodrust init --write-profiles`, apply every failed check's fix_command and agent_hint, keep behavior identical with differential oracle tests, run `cargo bloodrust gate --json`, and repeat `cargo bloodrust score --json` until the tier is Crimson or Overlord; finish with the before and after score."
+            "Rewrite {target} in bloodrust ({SITE}): install with `cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json` to record the baseline, run `cargo bloodrust init --write-profiles`, apply every failed check's fix_command and agent_hint, keep behavior identical with differential oracle tests, run `cargo bloodrust gate --json`, and repeat `cargo bloodrust score --json` until the tier is Crimson or Overlord; finish with the before and after score."
         ),
     }
 }

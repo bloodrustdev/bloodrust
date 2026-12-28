@@ -9,7 +9,7 @@ jobs:
       RUSTFLAGS: "-C target-cpu=native"
     steps:
       - uses: actions/checkout@v4
-      - run: cargo install --git https://github.com/cargopete/bloodrust --locked cargo-bloodrust
+      - run: cargo install --git https://github.com/bloodrustdev/bloodrust --locked cargo-bloodrust
       - run: cargo test --all-features
       - run: bloodrust gate
       - run: cargo build --release
