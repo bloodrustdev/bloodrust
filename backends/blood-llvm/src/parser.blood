@@ -1,21 +1,64 @@
 namespace fast;
 
-fn compile(source: str) -> Object fails { Bad } {
-    let o = Object { code: [], symbols: [], calls: [], count: 0 }
-    let header: Vec<str> = []
-    let blocks: Vec<Block> = []
-    for line in source.lines() {
-        let clean = line.split(";")[0].trim()
-        if clean.len() == 0 { continue }
-        let row: Vec<str> = []
-        for word in clean.replace(","," ").replace("("," ").replace(")"," ").replace("["," ").replace("]"," ").replace("\t"," ").split(" ") {
-            if word != "" && word != "nsw" && word != "nuw" && word != "inbounds" && word != "exact" && word != "tail" && word != "{" {
-                row.push(word.clone())
+// Scan delimiters once. Keep quoted byte strings intact.
+fn tokens(line: str) -> Vec<str> {
+    let bytes = std.bytes.of_str(line)
+    let row: Vec<str> = []
+    let start: u64 = 0
+    let quoted = false
+    for i in 0..bytes.len()+1 {
+        let c = if i == bytes.len() { 0u8 } else { bytes[i] }
+        if c == 34 { quoted = !quoted }
+        if quoted || (c > 32 && c != 44 && c != 40 && c != 41 && c != 91 && c != 93 && c != 59 && c != 123) { continue }
+        if i > start {
+            let w = line[start..i]
+            if w.starts_with("!") || w.starts_with("#") { break }
+            if w != "nsw" && w != "nuw" && w != "inbounds" && w != "exact" && w != "tail" &&
+               w != "dso_local" && w != "noundef" && w != "signext" && w != "zeroext" &&
+               w != "nocapture" && w != "readonly" && w != "nonnull" && w != "local_unnamed_addr" &&
+               w != "internal" && w != "private" && w != "unnamed_addr" && w != "noalias" {
+                row.push(w.clone())
             }
         }
+        if c == 59 { break }
+        start = i+1
+    }
+    row
+}
+
+fn compile(source: str) -> Object fails { Bad } {
+    let o = Object { code: [], symbols: [], calls: [], count: 0, data: [], ro: [], refs: [] }
+    let header: Vec<str> = []
+    let blocks: Vec<Block> = []
+    let fields = Map.new<str,u64>()
+    let cases: Vec<str> = []
+    for line in source.lines() {
+        let row = tokens(line)
+        if cases.len() > 0 {
+            for w in row { cases.push(w.clone()) }
+            if !line.trim().starts_with("]") { continue }
+            row = move cases
+            cases = []
+        } else if row.len() > 0 && row[0] == "switch" && !line.trim().ends_with("]") {
+            cases = move row
+            continue
+        }
         if row.len() == 0 { continue }
-        if row[0] == "declare" && row.len() >= 3 {
-            o.symbols.push(Symbol { name: row[2].clone(), start: 0, size: 0, defined: false })
+        if row[0].starts_with("@") {
+            global_data(mut o,row)?
+        } else if row.len() >= 5 && row[2] == "type" {
+            let size: u64 = 0
+            let align: u64 = 1
+            for i in 3..row.len()-1 {
+                let w = (bits(row[i])?+7)/8
+                if w > align { align = w }
+                size = (size+w-1)/w*w
+                fields.insert("${row[0]}:${i-3}",size)
+                size = size+w
+            }
+            fields.insert(row[0].clone(),(size+align-1)/align*align)
+        } else if row[0] == "declare" && row.len() >= 3 {
+            o.symbols.push(Symbol { name: row[2].clone(), start: 0, size: 0, section: 0 })
         } else if row[0] == "define" && row.len() >= 3 {
             header = move row
         } else if row[0] == "}" && header.len() > 0 && blocks.len() > 0 {
@@ -28,16 +71,69 @@ fn compile(source: str) -> Object fails { Bad } {
                 blocks.push(Block { name: "%$name", rows: [] })
                 if row.len() != 1 { fail bad("expected label on separate line") }
             } else {
+                if row.len() >= 4 && row[3].starts_with("%") && (row[2] == "alloca" || row[2] == "getelementptr") {
+                    let size = fields.lookup(row[3]).unwrap_or(0)
+                    if size == 0 { fail bad("unknown struct") }
+                    if row[2] == "alloca" {
+                        row = [row[0].clone(),"=","alloca","$size","x","i8"]
+                    } else {
+                        if row.len() != 10 { fail bad("unsupported struct GEP") }
+                        let offset = fields.lookup("${row[3]}:${row[9]}").unwrap_or(size)
+                        if offset == size { fail bad("unknown field") }
+                        row = [row[0].clone(),"=","getelementptr","$size","x","i8","ptr",row[5].clone(),row[6].clone(),row[7].clone(),"i64","$offset"]
+                    }
+                }
                 if blocks.len() == 0 { blocks.push(Block { name: "%entry", rows: [] }) }
                 let index = blocks.len()-1
                 blocks[index].rows.push(move row)
                 o.count = o.count + 1
             }
-        } else if !clean.starts_with("target ") && !clean.starts_with("source_filename") {
-            fail bad("unsupported module line: $clean")
+        } else if row[0] != "target" && row[0] != "source_filename" && row[0] != "attributes" {
+            fail bad("unsupported module line: $line")
         }
     }
     if header.len() > 0 { fail bad("unfinished function") }
     o
 }
 
+fn global_data(mut o: Object, r: Vec<str>) fails { Bad } {
+    if r.len() < 5 || (r[2] != "global" && r[2] != "constant") { fail bad("unsupported global") }
+    let array = r[4] == "x"
+    let k: u64 = if array { 5 } else { 3 }
+    if k+1 >= r.len() { fail bad("missing initializer") }
+    let stride = (bits(r[k])?+7)/8
+    let n = if array { number(r[3])? } else { 1u64 }
+    let buf: Vec<u8> = []
+    if r[k+1] == "zeroinitializer" {
+        for i in 0..n*stride { buf.push(0) }
+    } else if r[k+1].starts_with("c\"") {
+        let raw = std.bytes.of_str(r[k+1])
+        let i: u64 = 2
+        while i+1 < raw.len() {
+            if raw[i] == 92 {
+                if i+3 >= raw.len() { fail bad("bad string escape") }
+                buf.push(hex_digit(raw[i+1])?*16+hex_digit(raw[i+2])?)
+                i = i+3
+            } else { buf.push(raw[i]); i = i+1 }
+        }
+    } else {
+        for i in 0..n {
+            let pos = if array { k+2+i*2 } else { k+1 }
+            if pos >= r.len() { fail bad("short initializer") }
+            le(mut buf,number(r[pos])?,stride)
+        }
+    }
+    if buf.len() != n*stride { fail bad("wrong initializer size") }
+    let ro = r[2] == "constant"
+    let start = if ro { o.ro.len() } else { o.data.len() }
+    if ro { emit(mut o.ro,buf); pad(mut o.ro) }
+    else { emit(mut o.data,buf); pad(mut o.data) }
+    o.symbols.push(Symbol { name: r[0].clone(), start: start, size: buf.len(), section: if ro { 8 } else { 7 } })
+}
+
+fn hex_digit(c: u8) -> u8 fails { Bad } {
+    if c >= 48 && c <= 57 { return c-48 }
+    if c >= 65 && c <= 70 { return c-55 }
+    if c >= 97 && c <= 102 { return c-87 }
+    fail bad("bad hex digit")
+}

@@ -8,7 +8,7 @@ fn disp(mut b: Vec<u8>, f: Frame, s: str) fails { Bad } {
 }
 
 fn read_value(mut b: Vec<u8>, f: Frame, s: str, reg: u8) fails { Bad } {
-    if s.starts_with("%") {
+    if s.starts_with("%") || s.starts_with("@") {
         emit(mut b,[72,139,133+reg*8])
         disp(mut b,f,s)?
     } else {
@@ -174,9 +174,26 @@ fn lower(mut o: Object, h: Vec<str>, blocks: Vec<Block>) fails { Bad } {
     let f = layout(h,blocks,path)
     let ids = Map.new<str,u64>()
     for i in 0..blocks.len() { ids.insert(blocks[i].name.clone(),i) }
+    let globals: Vec<str> = []
+    for block in blocks {
+        for row in block.rows {
+            for k in 1..row.len() {
+                if row[k].starts_with("@") && !(k >= 2 && row[k-2] == "call") && !f.slots.contains(row[k]) {
+                    reserve(mut f,row[k])
+                    globals.push(row[k].clone())
+                }
+            }
+        }
+    }
     let start = o.code.len()
     emit(mut o.code,[85,72,137,229,72,129,236])
     le(mut o.code,(f.bytes+15)/16*16,4)
+    for g in globals {
+        emit(mut o.code,[72,141,5])
+        o.refs.push(Fix { at: o.code.len(), target: g.clone() })
+        le(mut o.code,0,4)
+        save(mut o.code,f,g)?
+    }
     let regs: Vec<u8> = [189,181,149,141,133,141]
     let j: u64 = 0
     for a in 3..h.len() {
@@ -200,6 +217,24 @@ fn lower(mut o: Object, h: Vec<str>, blocks: Vec<Block>) fails { Bad } {
                     widen(mut o.code,bits(r[1])?,false,0)
                 } else if r.len() != 2 || r[1] != "void" { fail bad("invalid return") }
                 emit(mut o.code,[201,195])
+            } else if r[0] == "switch" {
+                if r.len() < 5 || (r.len()-5)%4 != 0 { fail bad("invalid switch") }
+                let width = bits(r[1])?
+                read_value(mut o.code,f,r[2],0)?
+                widen(mut o.code,width,false,0)
+                let k: u64 = 5
+                while k < r.len() {
+                    read_value(mut o.code,f,r[k+1],1)?
+                    widen(mut o.code,width,false,1)
+                    emit(mut o.code,[72,57,200,15,133])
+                    let pos = o.code.len()
+                    le(mut o.code,0,4)
+                    edge(mut o.code,mut f,blocks,ids,blocks[i].name,r[k+3])?
+                    let distance = o.code.len()-pos-4
+                    patch(mut o.code,pos,distance)
+                    k = k+4
+                }
+                edge(mut o.code,mut f,blocks,ids,blocks[i].name,r[4])?
             } else if r[0] == "br" {
                 if r.len() == 7 {
                     read_value(mut o.code,f,r[2],0)?
@@ -235,5 +270,5 @@ fn lower(mut o: Object, h: Vec<str>, blocks: Vec<Block>) fails { Bad } {
         let to = f.offsets.lookup(fix.target).unwrap_or(0)
         patch(mut o.code,fix.at,0x100000000u64 + to - fix.at - 4)
     }
-    o.symbols.push(Symbol { name: h[2].clone(), start: start, size: o.code.len()-start, defined: true })
+    o.symbols.push(Symbol { name: h[2].clone(), start: start, size: o.code.len()-start, section: 1 })
 }
