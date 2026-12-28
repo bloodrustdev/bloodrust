@@ -23,7 +23,7 @@ fn order(blocks: Vec<Block>) -> Vec<u64> fails { Bad } {
             let rows = blocks[i].rows.view_of()
             if rows.len() == 0 { fail bad("empty block") }
             let end = rows.len()-1
-            if rows[end][0] == "br" {
+            if rows[end][0] == "br" || rows[end][0] == "switch" {
                 for s in 1..rows[end].len() {
                     if rows[end][s-1] == "label" {
                         let dest = ids.lookup(rows[end][s]).unwrap_or(n)

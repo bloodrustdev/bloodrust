@@ -2,9 +2,9 @@ namespace fast;
 
 pub enum Bad { Msg { text: str } }
 fn bad(s: str) -> Bad { Bad.Msg { text: s.clone() } }
-struct Symbol { name: str, start: u64, size: u64, defined: bool }
+struct Symbol { name: str, start: u64, size: u64, section: u64 }
 struct Fix { at: u64, target: str }
-struct Object { code: Vec<u8>, symbols: Vec<Symbol>, calls: Vec<Fix>, count: u64 }
+struct Object { data: Vec<u8>, ro: Vec<u8>, refs: Vec<Fix>, code: Vec<u8>, symbols: Vec<Symbol>, calls: Vec<Fix>, count: u64 }
 struct Block { name: str, rows: Vec<Vec<str>> }
 struct Frame {
     slots: Map<str,u64>,
