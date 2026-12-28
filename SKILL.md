@@ -15,7 +15,7 @@ Both commands also work as `cargo bloodrust new` and `cargo bloodrust init`.
 ## Install
 
 ```sh
-cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust
+cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust
 ```
 
 ## One-prompt entry points
