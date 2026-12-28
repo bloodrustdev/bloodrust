@@ -28,3 +28,7 @@ strip = true
 inherits = "release"
 incremental = true
 lto = false
+
+# Let LLVM merge identical code across the CLI's syn visitors.
+[profile.release.package.cargo-bloodrust]
+codegen-units = 1
