@@ -1,0 +1,122 @@
+namespace arm;
+
+pub fn main() -> u8 needs { std.sys.Fs } {
+    try {
+        if !argument_reg(7) || argument_reg(8) || !callee_saved(19) || !callee_saved(28)
+            || callee_saved(18) || callee_saved(FP) || frame_size(17) != 32 { return 2 }
+        let code: Vec<u32> = []
+        code.push(add_reg(true, 3, 10, 25))
+        code.push(add_reg(false, 3, 10, 25))
+        code.push(sub_reg(true, 3, 10, 25))
+        code.push(sub_reg(false, 3, 10, 25))
+        code.push(adds_reg(true, 3, 10, 25))
+        code.push(adds_reg(false, 3, 10, 25))
+        code.push(subs_reg(true, 3, 10, 25))
+        code.push(subs_reg(false, 3, 10, 25))
+        code.push(and_reg(true, 3, 10, 25))
+        code.push(and_reg(false, 3, 10, 25))
+        code.push(orr_reg(true, 3, 10, 25))
+        code.push(orr_reg(false, 3, 10, 25))
+        code.push(eor_reg(true, 3, 10, 25))
+        code.push(eor_reg(false, 3, 10, 25))
+        code.push(mul_reg(true, 3, 10, 25))
+        code.push(mul_reg(false, 3, 10, 25))
+        code.push(sdiv_reg(true, 3, 10, 25))
+        code.push(sdiv_reg(false, 3, 10, 25))
+        code.push(udiv_reg(true, 3, 10, 25))
+        code.push(udiv_reg(false, 3, 10, 25))
+        code.push(lslv_reg(true, 3, 10, 25))
+        code.push(lslv_reg(false, 3, 10, 25))
+        code.push(lsrv_reg(true, 3, 10, 25))
+        code.push(lsrv_reg(false, 3, 10, 25))
+        code.push(asrv_reg(true, 3, 10, 25))
+        code.push(asrv_reg(false, 3, 10, 25))
+        code.push(add_imm(true, 5, 6, 4095, true))
+        code.push(add_imm(false, 5, 6, 123, false))
+        code.push(adds_imm(true, 5, 6, 4095, true))
+        code.push(adds_imm(false, 5, 6, 123, false))
+        code.push(sub_imm(true, 5, 6, 4095, true))
+        code.push(sub_imm(false, 5, 6, 123, false))
+        code.push(subs_imm(true, 5, 6, 4095, true))
+        code.push(subs_imm(false, 5, 6, 123, false))
+        code.push(movz(true, 22, 43981, 3))
+        code.push(movz(false, 0, 1234, 1))
+        code.push(movk(true, 22, 43981, 3))
+        code.push(movk(false, 0, 1234, 1))
+        code.push(movn(true, 22, 43981, 3))
+        code.push(movn(false, 0, 1234, 1))
+        code.push(sxtb(5, 19))
+        code.push(sxth(5, 19))
+        code.push(sxtw(5, 19))
+        code.push(uxtb(5, 19))
+        code.push(uxth(5, 19))
+        code.push(ldr(20, 31, 48))
+        code.push(str(20, 31, 48))
+        code.push(ldrw(20, 31, 48))
+        code.push(strw(20, 31, 48))
+        code.push(ldrb(20, 31, 48))
+        code.push(strb(20, 31, 48))
+        code.push(ldrh(20, 31, 48))
+        code.push(strh(20, 31, 48))
+        code.push(ldrsw(20, 31, 48))
+        code.push(stp(FP, LR, SP, -16, PRE_INDEX))
+        code.push(stp(FP, LR, SP, -512, SIGNED_OFFSET))
+        code.push(stp(FP, LR, SP, 16, POST_INDEX))
+        code.push(ldp(FP, LR, SP, -16, PRE_INDEX))
+        code.push(ldp(FP, LR, SP, -512, SIGNED_OFFSET))
+        code.push(ldp(FP, LR, SP, 16, POST_INDEX))
+        code.push(b_cond(0, -5))
+        code.push(b_cond(1, -5))
+        code.push(b_cond(2, -5))
+        code.push(b_cond(3, -5))
+        code.push(b_cond(4, -5))
+        code.push(b_cond(5, -5))
+        code.push(b_cond(6, -5))
+        code.push(b_cond(7, -5))
+        code.push(b_cond(8, -5))
+        code.push(b_cond(9, -5))
+        code.push(b_cond(10, -5))
+        code.push(b_cond(11, -5))
+        code.push(b_cond(12, -5))
+        code.push(b_cond(13, -5))
+        code.push(cmp_reg(true, 4, 6))
+        code.push(cmp_imm(false, 8, 321))
+        code.push(mov_reg(true, 12, 8))
+        code.push(msub(true, 4, 6, 8, 10))
+        code.push(cset(false, 2, 13))
+        code.push(csel(true, 2, 9, 21, 12))
+        code.push(blr(16))
+        code.push(ret(LR))
+        code.push(adrp(14, -5))
+        code.push(pageoff(14, 14, 0x12abc))
+        code.push(stp(FP, LR, SP, -16, PRE_INDEX))
+        code.push(add_imm(true, FP, SP, 0, false))
+        code.push(adrp(0, 0))
+        code.push(pageoff(0, 0, 0))
+        code.push(bl(0))
+        code.push(ldp(FP, LR, SP, 16, POST_INDEX))
+        code.push(ret(LR))
+        let end = code.len()
+        let relocs: Vec<Reloc> = [
+            Reloc { site: end - 5, symbol: 1, kind: PAGE },
+            Reloc { site: end - 4, symbol: 1, kind: LOW12 },
+            Reloc { site: end - 3, symbol: 2, kind: CALL }
+        ]
+        code.push(branch(-1))
+        code.push(bl(-1))
+        code.push(b_cond(1, -1))
+        code.push(cbz(true, 7, -1))
+        code.push(cbnz(false, 10, -1))
+        code.push(ret(LR))
+        for i in 0..5 {
+            if !patch(mut code, end + i, end + 5) { return 3 }
+        }
+        if patch(mut code, end + 5, end) { return 4 }
+        let obj = Object { code: move code, names: ["entry", "data", "callee"], relocs: move relocs }
+        std.sys.Fs.write("arm.elf.o", elf64(obj))?
+        std.sys.Fs.write("arm.macho.o", macho64(obj))?
+        0
+    } catch {
+        std.sys.IoError { .. } => 1,
+    }
+}

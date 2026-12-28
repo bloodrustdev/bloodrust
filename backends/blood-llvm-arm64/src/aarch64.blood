@@ -1,0 +1,208 @@
+namespace arm;
+
+/// Register numbers are architectural encodings. Register 31 means SP or ZR
+/// according to the instruction. The x flag selects 64-bit instead of 32-bit.
+fn width(x: bool) -> u32 { if x { 0x80000000 } else { 0 } }
+
+fn regs(d: u32, n: u32, m: u32) -> u32 {
+    d | (n << 5) | (m << 16)
+}
+
+pub fn add_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x0b000000 | regs(d, n, m)
+}
+
+pub fn sub_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x4b000000 | regs(d, n, m)
+}
+
+pub fn adds_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x2b000000 | regs(d, n, m)
+}
+
+pub fn subs_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x6b000000 | regs(d, n, m)
+}
+
+pub fn and_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x0a000000 | regs(d, n, m)
+}
+
+pub fn orr_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x2a000000 | regs(d, n, m)
+}
+
+pub fn eor_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x4a000000 | regs(d, n, m)
+}
+
+pub fn mul_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x1b007c00 | regs(d, n, m)
+}
+
+pub fn sdiv_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x1ac00c00 | regs(d, n, m)
+}
+
+pub fn udiv_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x1ac00800 | regs(d, n, m)
+}
+
+pub fn lslv_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x1ac02000 | regs(d, n, m)
+}
+
+pub fn lsrv_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x1ac02400 | regs(d, n, m)
+}
+
+pub fn asrv_reg(x: bool, d: u32, n: u32, m: u32) -> u32 {
+    width(x) | 0x1ac02800 | regs(d, n, m)
+}
+
+pub fn add_imm(x: bool, d: u32, n: u32, imm12: u32, high: bool) -> u32 {
+    width(x) | 0x11000000 | (if high { 0x400000u32 } else { 0u32 }) | (imm12 << 10) | regs(d, n, 0)
+}
+
+pub fn adds_imm(x: bool, d: u32, n: u32, imm12: u32, high: bool) -> u32 {
+    width(x) | 0x31000000 | (if high { 0x400000u32 } else { 0u32 }) | (imm12 << 10) | regs(d, n, 0)
+}
+
+pub fn sub_imm(x: bool, d: u32, n: u32, imm12: u32, high: bool) -> u32 {
+    width(x) | 0x51000000 | (if high { 0x400000u32 } else { 0u32 }) | (imm12 << 10) | regs(d, n, 0)
+}
+
+pub fn subs_imm(x: bool, d: u32, n: u32, imm12: u32, high: bool) -> u32 {
+    width(x) | 0x71000000 | (if high { 0x400000u32 } else { 0u32 }) | (imm12 << 10) | regs(d, n, 0)
+}
+
+pub fn movz(x: bool, d: u32, imm16: u32, lane: u32) -> u32 {
+    width(x) | 0x52800000 | (lane << 21) | (imm16 << 5) | d
+}
+
+pub fn movk(x: bool, d: u32, imm16: u32, lane: u32) -> u32 {
+    width(x) | 0x72800000 | (lane << 21) | (imm16 << 5) | d
+}
+
+pub fn movn(x: bool, d: u32, imm16: u32, lane: u32) -> u32 {
+    width(x) | 0x12800000 | (lane << 21) | (imm16 << 5) | d
+}
+
+pub fn cmp_reg(x: bool, n: u32, m: u32) -> u32 { subs_reg(x, 31, n, m) }
+pub fn cmp_imm(x: bool, n: u32, imm12: u32) -> u32 { subs_imm(x, 31, n, imm12, false) }
+pub fn mov_reg(x: bool, d: u32, m: u32) -> u32 { orr_reg(x, d, 31, m) }
+
+pub fn msub(x: bool, d: u32, n: u32, m: u32, a: u32) -> u32 {
+    width(x) | 0x1b008000 | regs(d, n, m) | (a << 10)
+}
+
+pub fn csel(x: bool, d: u32, n: u32, m: u32, cond: u32) -> u32 {
+    width(x) | 0x1a800000 | (cond << 12) | regs(d, n, m)
+}
+
+pub fn cset(x: bool, d: u32, cond: u32) -> u32 {
+    csel(x, d, 31, 31, cond ^ 1) | 0x400
+}
+
+pub fn sxtb(d: u32, n: u32) -> u32 { 0x93401c00 | regs(d, n, 0) }
+pub fn sxth(d: u32, n: u32) -> u32 { 0x93403c00 | regs(d, n, 0) }
+pub fn sxtw(d: u32, n: u32) -> u32 { 0x93407c00 | regs(d, n, 0) }
+pub fn uxtb(d: u32, n: u32) -> u32 { 0x53001c00 | regs(d, n, 0) }
+pub fn uxth(d: u32, n: u32) -> u32 { 0x53003c00 | regs(d, n, 0) }
+
+/// Unsigned byte offsets must be aligned to the access size and fit 12 scaled bits.
+pub fn ldr(t: u32, n: u32, offset: u32) -> u32 {
+    0xf9400000 | regs(t, n, 0) | (offset << 7)
+}
+
+pub fn str(t: u32, n: u32, offset: u32) -> u32 {
+    0xf9000000 | regs(t, n, 0) | (offset << 7)
+}
+
+pub fn ldrw(t: u32, n: u32, offset: u32) -> u32 {
+    0xb9400000 | regs(t, n, 0) | (offset << 8)
+}
+
+pub fn strw(t: u32, n: u32, offset: u32) -> u32 {
+    0xb9000000 | regs(t, n, 0) | (offset << 8)
+}
+
+pub fn ldrb(t: u32, n: u32, offset: u32) -> u32 {
+    0x39400000 | regs(t, n, 0) | (offset << 10)
+}
+
+pub fn strb(t: u32, n: u32, offset: u32) -> u32 {
+    0x39000000 | regs(t, n, 0) | (offset << 10)
+}
+
+pub fn ldrh(t: u32, n: u32, offset: u32) -> u32 {
+    0x79400000 | regs(t, n, 0) | (offset << 9)
+}
+
+pub fn strh(t: u32, n: u32, offset: u32) -> u32 {
+    0x79000000 | regs(t, n, 0) | (offset << 9)
+}
+
+pub fn ldrsw(t: u32, n: u32, offset: u32) -> u32 {
+    0xb9800000 | regs(t, n, 0) | (offset << 8)
+}
+
+pub const POST_INDEX: u32 = 1
+pub const SIGNED_OFFSET: u32 = 2
+pub const PRE_INDEX: u32 = 3
+
+/// X-register pairs use a signed byte displacement in multiples of eight.
+pub fn stp(t: u32, t2: u32, n: u32, bytes: i64, mode: u32) -> u32 {
+    let imm = ((bytes / 8) & 127).to_u32()
+    0xa8000000 | (mode << 23) | (imm << 15) | (t2 << 10) | regs(t, n, 0)
+}
+
+pub fn ldp(t: u32, t2: u32, n: u32, bytes: i64, mode: u32) -> u32 {
+    stp(t, t2, n, bytes, mode) | 0x400000
+}
+
+pub fn blr(n: u32) -> u32 { 0xd63f0000 | (n << 5) }
+pub fn ret(n: u32) -> u32 { 0xd65f0000 | (n << 5) }
+
+/// Branch displacements are measured in instruction words from the branch.
+pub fn branch(words: i64) -> u32 { 0x14000000 | (words & 0x3ffffff).to_u32() }
+pub fn bl(words: i64) -> u32 { branch(words) | 0x80000000 }
+fn imm19(words: i64) -> u32 { (words & 0x7ffff).to_u32() << 5 }
+pub fn b_cond(cond: u32, words: i64) -> u32 { 0x54000000 | imm19(words) | cond }
+pub fn cbz(x: bool, t: u32, words: i64) -> u32 { width(x) | 0x34000000 | imm19(words) | t }
+pub fn cbnz(x: bool, t: u32, words: i64) -> u32 { cbz(x, t, words) | 0x1000000 }
+
+/// Resolve B, BL, B.cond, CBZ or CBNZ from word indices. Leave invalid sites unchanged.
+pub fn patch(mut code: Vec<u32>, site: u64, target: u64) -> bool {
+    if site >= code.len() || target > code.len() { return false }
+    let old = code[site]
+    let delta = target.to_i64() - site.to_i64()
+    if (old & 0x7c000000) == 0x14000000 {
+        if delta < -33554432 || delta >= 33554432 { return false }
+        code[site] = (old & 0x80000000) | branch(delta)
+    } else {
+        if (old & 0xff000010) != 0x54000000 && (old & 0x7e000000) != 0x34000000 { return false }
+        if delta < -262144 || delta >= 262144 { return false }
+        code[site] = (old & 0xff00001f) | imm19(delta)
+    }
+    true
+}
+
+pub fn adrp(d: u32, pages: i64) -> u32 {
+    let bits = (pages & 0x1fffff).to_u32()
+    0x90000000 | ((bits & 3) << 29) | ((bits >> 2) << 5) | d
+}
+
+pub fn pageoff(d: u32, n: u32, address: u64) -> u32 {
+    add_imm(true, d, n, (address & 4095).to_u32(), false)
+}
+
+pub const FP: u32 = 29
+pub const LR: u32 = 30
+pub const SP: u32 = 31
+pub const RESULT: u32 = 0
+
+pub fn argument_reg(r: u32) -> bool { r < 8 }
+pub fn callee_saved(r: u32) -> bool { r >= 19 && r <= 28 }
+pub fn frame_size(bytes: u64) -> u64 { ((bytes + 15) / 16) * 16 }
+
