@@ -216,9 +216,14 @@ pub fn render_cargo_config(
     }
 
     if cranelift {
-        out.push_str("\n# Cranelift dev backend: needs nightly with rustc_codegen_cranelift.\n");
-        out.push_str("[unstable]\n");
-        out.push_str("codegen-backend = true\n");
+        // A nightly-only profile key would prevent stable Cargo from loading the project.
+        out.push_str(
+            r#"
+# Run cargo +nightly clif to build with the Cranelift dev backend.
+[alias]
+clif = ["build", "-Zcodegen-backend", "--config", 'profile.dev.codegen-backend="cranelift"']
+"#,
+        );
     }
 
     out.push_str("\n[profile.dev]\n");
@@ -229,9 +234,6 @@ pub fn render_cargo_config(
         out.push_str("debug = \"line-tables-only\"\n");
     }
     out.push_str("split-debuginfo = \"unpacked\"\n");
-    if cranelift {
-        out.push_str("codegen-backend = \"cranelift\"\n");
-    }
 
     if wasm {
         out.push_str("\n[target.wasm32-unknown-unknown]\n");
@@ -491,8 +493,10 @@ pub fn run(opts: &InitOptions) -> i32 {
     let cranelift = use_cranelift(opts);
     let project = inspect_project(dir);
 
-    if opts.dry_run && !opts.json {
-        println!("bloodrust init (dry run) in {}", dir.display());
+    if opts.dry_run {
+        if !opts.json {
+            println!("bloodrust init (dry run) in {}", dir.display());
+        }
     } else if !opts.json {
         if let Err(err) = fs::create_dir_all(dir) {
             eprintln!("error: cannot create {}: {err}", dir.display());
@@ -515,7 +519,7 @@ pub fn run(opts: &InitOptions) -> i32 {
             return 1;
         }
     };
-    if opts.dry_run {
+    if opts.dry_run && !opts.json {
         print_diff(&config_path, config_old.as_deref(), &config_content);
     }
     report(&config_path, config_outcome, opts.json);
@@ -549,7 +553,7 @@ pub fn run(opts: &InitOptions) -> i32 {
             return 1;
         }
     };
-    if opts.dry_run {
+    if opts.dry_run && !opts.json {
         print_diff(&toml_path, toml_old.as_deref(), &toml_content);
     }
     report(&toml_path, toml_outcome, opts.json);
@@ -603,8 +607,8 @@ pub fn run(opts: &InitOptions) -> i32 {
         } else if opts.dry_run {
             if !opts.json {
                 println!("  would append bloodrust profiles to {}", cargo_path.display());
+                print_diff(&cargo_path, Some(&existing), &(existing.clone() + "\n\n" + &addition));
             }
-            print_diff(&cargo_path, Some(&existing), &(existing.clone() + "\n\n" + &addition));
         } else {
             let mut updated = existing;
             if !updated.is_empty() && !updated.ends_with('\n') {
