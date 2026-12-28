@@ -1,0 +1,4 @@
+Package {
+    name: "blood-llvm-arm64"
+    entry: "arm.main"
+}

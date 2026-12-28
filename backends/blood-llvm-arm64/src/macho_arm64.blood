@@ -1,0 +1,89 @@
+namespace arm;
+
+pub fn macho64(obj: Object) -> Vec<u8> {
+    let b: Vec<u8> = []
+    let size = obj.code.len() * 4
+    let commands: u32 = 152 + 24 + 24 + 80
+    let start = 32 + commands.to_u64()
+    let reloc = align8(start + size)
+    let sym = reloc + 8 * obj.relocs.len()
+    let strings = sym + 16 * obj.names.len()
+    let names: Vec<u8> = [0]
+    let offsets: Vec<u32> = []
+    for i in 0..obj.names.len() {
+        offsets.push(names.len().to_u32())
+        names.push(95)
+        stringz(mut names, obj.names[i])
+    }
+    pad(mut names, align8(names.len()))
+    word(mut b, 0xfeedfacf)
+    word(mut b, 0x0100000c)
+    word(mut b, 0)
+    word(mut b, 1)
+    word(mut b, 4)
+    word(mut b, commands)
+    word(mut b, 0x2000)
+    word(mut b, 0)
+
+    // LC_SEGMENT_64 with one __TEXT,__text section.
+    word(mut b, 0x19)
+    word(mut b, 152)
+    pad(mut b, 64)
+    quad(mut b, size)
+    quad(mut b, start)
+    quad(mut b, size)
+    word(mut b, 7)
+    word(mut b, 7)
+    word(mut b, 1)
+    word(mut b, 0)
+    stringz(mut b, "__text")
+    pad(mut b, 120)
+    stringz(mut b, "__TEXT")
+    pad(mut b, 144)
+    quad(mut b, size)
+    word(mut b, start.to_u32())
+    word(mut b, 2)
+    word(mut b, reloc.to_u32())
+    word(mut b, obj.relocs.len().to_u32())
+    word(mut b, 0x80000400)
+    pad(mut b, 184)
+
+    // LC_BUILD_VERSION, macOS 11.0
+    word(mut b, 0x32)
+    word(mut b, 24)
+    word(mut b, 1)
+    word(mut b, 0xb0000)
+    quad(mut b, 0)
+    word(mut b, 2)
+    word(mut b, 24)
+    word(mut b, sym.to_u32())
+    word(mut b, obj.names.len().to_u32())
+    word(mut b, strings.to_u32())
+    word(mut b, names.len().to_u32())
+    // LC_DYSYMTAB, one external definition followed by undefined imports.
+    word(mut b, 11)
+    word(mut b, 80)
+    quad(mut b, 0)
+    word(mut b, 0)
+    word(mut b, 1)
+    word(mut b, 1)
+    word(mut b, obj.names.len().to_u32() - 1)
+    pad(mut b, start)
+    emit_text(mut b, obj)
+    pad(mut b, reloc)
+    let i = obj.relocs.len()
+    while i > 0 {
+        i = i - 1
+        let r = obj.relocs[i]
+        word(mut b, (r.site * 4).to_u32())
+        let flags: u32 = if r.kind == LOW12 { 0x0c000000 } else { 0x0d000000 }
+        word(mut b, (r.kind << 28) | flags | r.symbol)
+    }
+    for j in 0..offsets.len() {
+        word(mut b, offsets[j])
+        word(mut b, if j == 0 { 0x10f } else { 1 })
+        quad(mut b, 0)
+    }
+    for j in 0..names.len() { b.push(names[j]) }
+    b
+}

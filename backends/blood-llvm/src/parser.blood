@@ -1,0 +1,43 @@
+namespace fast;
+
+fn compile(source: str) -> Object fails { Bad } {
+    let o = Object { code: [], symbols: [], calls: [], count: 0 }
+    let header: Vec<str> = []
+    let blocks: Vec<Block> = []
+    for line in source.lines() {
+        let clean = line.split(";")[0].trim()
+        if clean.len() == 0 { continue }
+        let row: Vec<str> = []
+        for word in clean.replace(","," ").replace("("," ").replace(")"," ").replace("["," ").replace("]"," ").replace("\t"," ").split(" ") {
+            if word != "" && word != "nsw" && word != "nuw" && word != "inbounds" && word != "exact" && word != "tail" && word != "{" {
+                row.push(word.clone())
+            }
+        }
+        if row.len() == 0 { continue }
+        if row[0] == "declare" && row.len() >= 3 {
+            o.symbols.push(Symbol { name: row[2].clone(), start: 0, size: 0, defined: false })
+        } else if row[0] == "define" && row.len() >= 3 {
+            header = move row
+        } else if row[0] == "}" && header.len() > 0 && blocks.len() > 0 {
+            lower(mut o,header,blocks)?
+            blocks = []
+            header = []
+        } else if header.len() > 0 {
+            if row[0].ends_with(":") {
+                let name = row[0][0..row[0].len()-1].clone()
+                blocks.push(Block { name: "%$name", rows: [] })
+                if row.len() != 1 { fail bad("expected label on separate line") }
+            } else {
+                if blocks.len() == 0 { blocks.push(Block { name: "%entry", rows: [] }) }
+                let index = blocks.len()-1
+                blocks[index].rows.push(move row)
+                o.count = o.count + 1
+            }
+        } else if !clean.starts_with("target ") && !clean.starts_with("source_filename") {
+            fail bad("unsupported module line: $clean")
+        }
+    }
+    if header.len() > 0 { fail bad("unfinished function") }
+    o
+}
+

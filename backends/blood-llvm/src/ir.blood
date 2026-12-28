@@ -1,0 +1,49 @@
+namespace fast;
+
+pub enum Bad { Msg { text: str } }
+fn bad(s: str) -> Bad { Bad.Msg { text: s.clone() } }
+struct Symbol { name: str, start: u64, size: u64, defined: bool }
+struct Fix { at: u64, target: str }
+struct Object { code: Vec<u8>, symbols: Vec<Symbol>, calls: Vec<Fix>, count: u64 }
+struct Block { name: str, rows: Vec<Vec<str>> }
+struct Frame {
+    slots: Map<str,u64>,
+    last: Map<str,u64>,
+    offsets: Map<str,u64>,
+    jumps: Vec<Fix>,
+    bytes: u64,
+}
+
+fn emit(mut b: Vec<u8>, data: Vec<u8>) {
+    for v in data { b.push(v) }
+}
+
+fn le(mut b: Vec<u8>, x: u64, n: u64) {
+    for i in 0..n { b.push(((x >> (8 * i)) & 255).to_u8()) }
+}
+
+fn patch(mut b: Vec<u8>, at: u64, x: u64) {
+    for i in 0..4 { b[at+i] = ((x >> (8 * i)) & 255).to_u8() }
+}
+
+fn number(s: str) -> u64 fails { Bad } {
+    if s == "true" { return 1 }
+    if s == "false" || s == "null" { return 0 }
+    let neg = s.starts_with("-")
+    let v = try {
+        std.num.parse_u64(s[if neg { 1 } else { 0 }..s.len()])?
+    } catch {
+        std.Malformed { .. } => { fail bad("invalid integer $s") },
+        std.Overflow { .. } => { fail bad("integer overflow") },
+    }
+    if neg && v != 0 { 0xffffffffffffffffu64 - v + 1 } else { v }
+}
+
+fn bits(s: str) -> u64 fails { Bad } {
+    if s == "ptr" || s == "i64" { return 64 }
+    if s == "i32" { return 32 }
+    if s == "i16" { return 16 }
+    if s == "i8" { return 8 }
+    if s == "i1" { return 1 }
+    fail bad("unsupported type $s")
+}

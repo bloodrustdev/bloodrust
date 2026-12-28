@@ -1,0 +1,78 @@
+namespace fast;
+
+fn section(mut b: Vec<u8>, name: u64, kind: u64, flags: u64, off: u64, size: u64, link: u64, info: u64, align: u64, entry: u64) {
+    le(mut b,name,4)
+    le(mut b,kind,4)
+    le(mut b,flags,8)
+    le(mut b,0,8)
+    le(mut b,off,8)
+    le(mut b,size,8)
+    le(mut b,link,4)
+    le(mut b,info,4)
+    le(mut b,align,8)
+    le(mut b,entry,8)
+}
+
+fn string_entry(mut b: Vec<u8>, s: str) -> u64 {
+    let pos = b.len()
+    emit(mut b,std.bytes.of_str(s))
+    b.push(0)
+    pos
+}
+
+fn pad(mut b: Vec<u8>) {
+    while b.len() % 8 != 0 { b.push(0) }
+}
+
+fn elf(o: Object) -> Vec<u8> fails { Bad } {
+    let b: Vec<u8> = [127,69,76,70,2,1,1]
+    while b.len() < 16 { b.push(0) }
+    emit(mut b,[1,0,62,0,1,0,0,0])
+    while b.len() < 52 { b.push(0) }
+    emit(mut b,[64,0,0,0,0,0,64,0,7,0,5,0])
+    emit(mut b,o.code)
+    pad(mut b)
+    let sym = b.len()
+    for i in 0..24 { b.push(0) }
+    let names: Vec<u8> = [0]
+    let ids = Map.new<str,u64>()
+    for s in o.symbols {
+        ids.insert(s.name.clone(),(b.len()-sym)/24)
+        le(mut b,string_entry(mut names,s.name[1..s.name.len()]),4)
+        emit(mut b,[18,0])
+        le(mut b,if s.defined { 1 } else { 0 },2)
+        le(mut b,s.start,8)
+        le(mut b,s.size,8)
+    }
+    let rel = b.len()
+    for c in o.calls {
+        let id = ids.lookup(c.target).unwrap_or(0)
+        if id == 0 { fail bad("undeclared callee ${c.target}") }
+        le(mut b,c.at,8)
+        le(mut b,4,4) // R_X86_64_PLT32
+        le(mut b,id,4)
+        le(mut b,0xfffffffffffffffc,8)
+    }
+    let strings = b.len()
+    emit(mut b,names)
+    let sh = b.len()
+    b.push(0)
+    let text = string_entry(mut b,".text") - sh
+    let rela = string_entry(mut b,".rela.text") - sh
+    let symbols = string_entry(mut b,".symtab") - sh
+    let strings_name = string_entry(mut b,".strtab") - sh
+    let sections = string_entry(mut b,".shstrtab") - sh
+    let stack = string_entry(mut b,".note.GNU-stack") - sh
+    let length = b.len()-sh
+    pad(mut b)
+    let table = b.len()
+    patch(mut b,40,table)
+    section(mut b,0,0,0,0,0,0,0,0,0)
+    section(mut b,text,1,6,64,o.code.len(),0,0,16,0)
+    section(mut b,rela,4,64,rel,strings-rel,3,1,8,24)
+    section(mut b,symbols,2,0,sym,rel-sym,4,1,8,24)
+    section(mut b,strings_name,3,0,strings,names.len(),0,0,1,0)
+    section(mut b,sections,3,0,sh,length,0,0,1,0)
+    section(mut b,stack,1,0,table,0,0,0,1,0)
+    b
+}

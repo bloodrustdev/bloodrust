@@ -1,0 +1,63 @@
+namespace fast;
+
+// Add a finish marker for each DFS visit. Include unreachable components.
+fn order(blocks: Vec<Block>) -> Vec<u64> fails { Bad } {
+    let ids = Map.new<str,u64>()
+    let seen: Vec<bool> = []
+    let n = blocks.len()
+    for i in 0..n {
+        ids.insert(blocks[i].name.clone(),i)
+        seen.push(false)
+    }
+    let result: Vec<u64> = []
+    for root in 0..n {
+        if seen[root] { continue }
+        let work: Vec<u64> = [root]
+        let post: Vec<u64> = []
+        while work.len() > 0 {
+            let i = work.pop() ?? 0
+            if i >= n { post.push(i-n); continue }
+            if seen[i] { continue }
+            seen[i] = true
+            work.push(n+i)
+            let rows = blocks[i].rows.view_of()
+            if rows.len() == 0 { fail bad("empty block") }
+            let end = rows.len()-1
+            if rows[end][0] == "br" {
+                for s in 1..rows[end].len() {
+                    if rows[end][s-1] == "label" {
+                        let dest = ids.lookup(rows[end][s]).unwrap_or(n)
+                        if dest == n { fail bad("unknown branch target") }
+                        work.push(dest)
+                    }
+                }
+            } else if rows[end][0] != "ret" { fail bad("missing terminator") }
+        }
+        while post.len() > 0 { result.push(post.pop() ?? 0) }
+    }
+    result
+}
+
+fn reserve(mut f: Frame, name: str) {
+    f.bytes = f.bytes + 8
+    f.slots.insert(name.clone(), f.bytes)
+}
+
+fn layout(h: Vec<str>, blocks: Vec<Block>, path: Vec<u64>) -> Frame {
+    let f = Frame { slots: Map.new<str,u64>(), last: Map.new<str,u64>(), offsets: Map.new<str,u64>(), jumps: [], bytes: 0 }
+    for i in 3..h.len() {
+        if h[i].starts_with("%") { reserve(mut f,h[i]) }
+    }
+    let pc: u64 = 0
+    for i in path {
+        for r in blocks[i].rows {
+            pc = pc+1
+            let assigned = r.len() > 2 && r[1] == "="
+            if assigned { reserve(mut f,r[0]) }
+            for j in 1..r.len() {
+                if r[j].starts_with("%") { f.last.insert(r[j].clone(),pc) }
+            }
+        }
+    }
+    f
+}

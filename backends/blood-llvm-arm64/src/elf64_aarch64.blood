@@ -1,0 +1,77 @@
+namespace arm;
+
+fn section(mut b: Vec<u8>, name: u32, kind: u32, flags: u64, offset: u64, size: u64,
+           link: u32, info: u32, alignment: u64, stride: u64) {
+    word(mut b, name)
+    word(mut b, kind)
+    quad(mut b, flags)
+    quad(mut b, 0)
+    quad(mut b, offset)
+    quad(mut b, size)
+    word(mut b, link)
+    word(mut b, info)
+    quad(mut b, alignment)
+    quad(mut b, stride)
+}
+
+fn elf_kind(kind: u32) -> u32 {
+    if kind == CALL { 283 } else if kind == PAGE { 275 } else { 277 }
+}
+
+pub fn elf64(obj: Object) -> Vec<u8> {
+    let b: Vec<u8> = []
+    let size = obj.code.len() * 4
+    let rela = align8(64 + size)
+    let sym = rela + 24 * obj.relocs.len()
+    let strings = sym + 24 * (1 + obj.names.len())
+    // Share the string table between section names and symbol names.
+    let names: Vec<u8> = [0]
+    stringz(mut names, ".text")
+    stringz(mut names, ".rela.text")
+    stringz(mut names, ".symtab")
+    stringz(mut names, ".strtab")
+    let offsets: Vec<u32> = []
+    for i in 0..obj.names.len() {
+        offsets.push(names.len().to_u32())
+        stringz(mut names, obj.names[i])
+    }
+    let headers = align8(strings + names.len())
+    word(mut b, 0x464c457f)
+    word(mut b, 0x010102)
+    quad(mut b, 0)
+    put(mut b, 1, 2)
+    put(mut b, 183, 2)
+    word(mut b, 1)
+    pad(mut b, 40)
+    quad(mut b, headers)
+    word(mut b, 0)
+    put(mut b, 64, 2)
+    word(mut b, 0)
+    put(mut b, 64, 2)
+    put(mut b, 5, 2)
+    put(mut b, 4, 2)
+    emit_text(mut b, obj)
+    pad(mut b, rela)
+    for i in 0..obj.relocs.len() {
+        let r = obj.relocs[i]
+        quad(mut b, r.site * 4)
+        word(mut b, elf_kind(r.kind))
+        word(mut b, r.symbol + 1)
+        quad(mut b, 0)
+    }
+    pad(mut b, sym + 24)
+    for i in 0..offsets.len() {
+        word(mut b, offsets[i])
+        // GLOBAL FUNC in section one, or GLOBAL NOTYPE undefined.
+        word(mut b, if i == 0 { 0x10012 } else { 0x10 })
+        quad(mut b, 0)
+        quad(mut b, if i == 0 { size } else { 0 })
+    }
+    for i in 0..names.len() { b.push(names[i]) }
+    pad(mut b, headers + 64)
+    section(mut b, 1, 1, 6, 64, size, 0, 0, 4, 0)
+    section(mut b, 7, 4, 64, rela, sym - rela, 3, 1, 8, 24)
+    section(mut b, 18, 2, 0, sym, strings - sym, 4, 1, 8, 24)
+    section(mut b, 26, 3, 0, strings, names.len(), 0, 0, 1, 0)
+    b
+}

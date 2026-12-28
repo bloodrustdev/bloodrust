@@ -1,0 +1,32 @@
+namespace arm;
+
+fn put(mut b: Vec<u8>, value: u64, size: u64) {
+    for i in 0..size { b.push(((value >> (8 * i)) & 255).to_u8()) }
+}
+
+fn word(mut b: Vec<u8>, v: u32) { put(mut b, v.to_u64(), 4) }
+fn quad(mut b: Vec<u8>, v: u64) { put(mut b, v, 8) }
+fn pad(mut b: Vec<u8>, end: u64) {
+    while b.len() < end { b.push(0) }
+}
+
+fn stringz(mut b: Vec<u8>, name: str) {
+    let bytes = std.bytes.of_str(name)
+    for i in 0..bytes.len() { b.push(bytes[i]) }
+    b.push(0)
+}
+
+fn align8(n: u64) -> u64 { ((n + 7) / 8) * 8 }
+
+pub const CALL: u32 = 2
+pub const PAGE: u32 = 3
+pub const LOW12: u32 = 4
+
+/// Sites are word indices in increasing order. Symbol zero defines the entry,
+/// subsequent names are undefined externals. All relocation addends are zero.
+pub struct Reloc { site: u64, symbol: u32, kind: u32 }
+pub struct Object { code: Vec<u32>, names: Vec<str>, relocs: Vec<Reloc> }
+
+fn emit_text(mut b: Vec<u8>, obj: Object) {
+    for i in 0..obj.code.len() { word(mut b, obj.code[i]) }
+}
