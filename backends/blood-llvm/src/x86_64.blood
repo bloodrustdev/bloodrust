@@ -185,9 +185,19 @@ fn accumulator(mut o: Object, h: Vec<str>, rows: Vec<Vec<str>>) -> bool fails { 
     emit(mut o.code,[72,137,248])
     for i in 0..end {
         let r = rows[i].view_of()
+        let value = number(r[5])?
         o.code.push(72)
+        // The accumulator forms and three-operand imul sign-extend imm32.
+        if value <= 2147483647 || value >= 0xffffffff80000000u64 {
+            if r[2] == "mul" { o.code.push(105); o.code.push(192) }
+            else {
+                o.code.push(if r[2] == "add" { 5 } else if r[2] == "sub" { 45 } else if r[2] == "xor" { 53 } else if r[2] == "and" { 37 } else { 13 })
+            }
+            le(mut o.code,value,4)
+            continue
+        }
         o.code.push(185)
-        le(mut o.code,number(r[5])?,8)
+        le(mut o.code,value,8)
         o.code.push(72)
         if r[2] == "mul" { o.code.push(15); o.code.push(175); o.code.push(193) }
         else {
