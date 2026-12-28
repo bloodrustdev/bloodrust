@@ -1,0 +1,16 @@
+name: bloodrust
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "-C target-cpu=native"
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo install --git https://github.com/cargopete/bloodrust --locked cargo-bloodrust
+      - run: cargo test --all-features
+      - run: bloodrust gate
+      - run: cargo build --release
+      - run: cargo bench --bench starter

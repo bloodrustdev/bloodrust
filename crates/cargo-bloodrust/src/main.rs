@@ -1,6 +1,6 @@
 //! `cargo-bloodrust`: the proof-gate CLI for the bloodrust toolkit.
 //!
-//! Works both as `cargo-bloodrust <command>` and `cargo bloodrust <command>`.
+//! Works as `bloodrust <command>`, `cargo-bloodrust <command>` and `cargo bloodrust <command>`.
 
 mod agent_cache;
 mod audit;
@@ -19,6 +19,7 @@ mod hot_audit;
 mod init;
 mod json;
 mod kernel_arena;
+mod new;
 mod perf;
 mod pgo;
 mod query;
@@ -39,13 +40,15 @@ use std::process::ExitCode;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const HELP: &str = "\
-cargo-bloodrust: fast Rust budgets, audits and proof cards
+bloodrust: fast Rust budgets, audits and proof cards
 
 USAGE:
+    bloodrust <command> [options]
     cargo bloodrust <command> [options]
     cargo-bloodrust <command> [options]
 
 COMMANDS:
+    new      Create a project with tests, a benchmark and CI
     init     Scaffold .cargo/config.toml, bloodrust.toml and release profiles
     gate     Agent-trust CI preset: unsafe audit, oracle and Miri (JSON for agents)
     card     Before/after speedup receipt for terminal or SVG (share on X)
@@ -75,6 +78,14 @@ OPTIONS:
 
 Run `cargo bloodrust <command> --help` for command options.
 ";
+
+const NEW_HELP: &str = "\
+bloodrust new <name> [--bin | --lib] [--blood-kernel] [--path DIR]
+                     [--no-git] [--json] [--force] [--dry-run]
+
+Create a binary (default) or library. --blood-kernel adds an optional C kernel
+and parity test. --force overwrites scaffold files in a non-empty directory.
+Preview with --dry-run. Also available as cargo bloodrust new.";
 
 const INIT_HELP: &str = "\
 cargo bloodrust init [--dir PATH] [--dry-run] [--force] [--json] [--cranelift] [--no-cranelift]
@@ -521,6 +532,7 @@ fn dispatch(args: &[String]) -> i32 {
         "-h" | "--help" | "help" => {
             if let Some(sub) = rest.first().map(String::as_str) {
                 match sub {
+                    "new" => print!("{NEW_HELP}"),
                     "init" => print!("{INIT_HELP}"),
                     "gate" => print!("{GATE_HELP}"),
                     "card" => print!("{CARD_HELP}"),
@@ -551,9 +563,16 @@ fn dispatch(args: &[String]) -> i32 {
             0
         }
         "-V" | "--version" | "version" => {
-            println!("cargo-bloodrust {VERSION}");
+            println!("bloodrust {VERSION}");
             0
         }
+        "new" => match new::run(rest) {
+            Ok(()) => 0,
+            Err(err) => {
+                eprintln!("error: {err}");
+                1
+            }
+        },
         "init" => run_init(rest),
         "gate" => run_gate(rest),
         "card" => run_card(rest),
@@ -578,7 +597,7 @@ fn dispatch(args: &[String]) -> i32 {
         "ci-preset" => run_ci_preset(rest),
         other => {
             eprintln!("error: unknown command `{other}`");
-            eprintln!("Run `cargo bloodrust --help` for usage.");
+            eprintln!("Run `bloodrust --help` for usage.");
             2
         }
     }

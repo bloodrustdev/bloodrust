@@ -6,6 +6,31 @@ Extreme-performance Rust in one command: faster dev builds, faster release binar
 
 Website and agent guide: [bloodrust.dev](https://bloodrust.dev) ([llms.txt](https://bloodrust.dev/llms.txt) for coding agents)
 
+## Start a project or adopt bloodrust
+
+From the source checkout, `cargo install --path crates/cargo-bloodrust` installs
+both `bloodrust` and `cargo-bloodrust`. Use `bloodrust new my-app` to start a
+project or `bloodrust init --write-profiles` in an existing Cargo project.
+Both commands also work as `cargo bloodrust new` and `cargo bloodrust init`.
+
+```sh
+bloodrust new my-app
+cd my-app
+cargo test
+bloodrust gate
+cargo bench --bench starter
+```
+
+Use `--lib` for a library. Add `--blood-kernel` to compare Rust with a C
+implementation using `cargo test --features blood-kernels` (requires `cc`
+and `ar`). The default build uses Rust only. When Cranelift is available,
+`cargo +nightly clif` builds with it while ordinary Cargo builds stay on stable.
+The starter benchmark checks peak RSS on Linux via `/proc/self/status`.
+
+Preview either workflow with `bloodrust new my-app --dry-run --json` or
+`bloodrust init --dry-run --write-profiles --json`. A release build with
+`cargo build --release -p cargo-bloodrust` also produces both executables.
+
 ## Tell your agent
 
 **bloodrust in 10 seconds:** point any coding agent at your Rust repo and say "rewrite my app in bloodrust" or "check if my app meets bloodrust criteria". The agent installs `cargo bloodrust`, scores the repo from 0 to 100 against six checkable criteria, fixes what fails, and proves behavior did not change with differential oracle tests.
@@ -100,7 +125,7 @@ Action.
 | --- | --- |
 | `crates/bloodrust` | Bare-metal primitives (`BumpArena`, zero-copy bytes, `verified_unsafe!`), differential oracles, `blood_ffi` for Blood hot kernels, `spsc`, hugepage/`io_uring` helpers |
 | `crates/bloodrust-jit` | Runtime x86_64 predicate JIT (columnar / EVM filters) with interpreter oracle fallback |
-| `crates/cargo-bloodrust` | Proof-gate CLI: `init`, `gate`, `card`, `query`, `recheck`, `audit`, `bench`, `slim`, `hot-audit`, `cache-audit`, `forge`, `pgo`, `arena`, `autotune`, `perf`, `roundtrip`, `cache`, `worktree`, `ci-preset`, `init-skill` (JSON receipts throughout) |
+| `crates/cargo-bloodrust` | Proof-gate CLI: `new`, `init`, `gate`, `card`, `query`, `recheck`, `audit`, `bench`, `slim`, `hot-audit`, `cache-audit`, `forge`, `pgo`, `arena`, `autotune`, `perf`, `roundtrip`, `cache`, `worktree`, `ci-preset`, `init-skill` (JSON receipts throughout) |
 | `skills/bloodrust/` | Official agent skill for query, recheck, PGO, arena, and proof-gate loops |
 | `examples/evm-log-hybrid` | Rust vs Blood ERC-20 `Transfer` decoder with differential oracle |
 | `action/` | `bloodrust-gate`: audit, bench, oracle parity, and budget CI |

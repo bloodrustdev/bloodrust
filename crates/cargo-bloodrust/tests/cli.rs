@@ -1781,3 +1781,120 @@ fn worktree_help_and_status_json() {
     assert!(json.contains("\"disk_saved_bytes\""), "{json}");
     assert!(json.contains("\"backend\""), "{json}");
 }
+
+fn starter_command(dir: &Path, program: &str, args: &[&str]) -> Output {
+    let output = Command::new(program)
+        .current_dir(dir)
+        .env_remove("CARGO_TARGET_DIR")
+        .args(args)
+        .output()
+        .unwrap();
+    assert_code(&output, 0);
+    output
+}
+
+const DIRECT: &str = env!("CARGO_BIN_EXE_bloodrust");
+
+#[test]
+fn new_binary_builds_and_passes_gate() {
+    let root = Project::new("starter-bin");
+    let out = starter_command(&root.0, DIRECT, &["new", "hello-world", "--bin", "--no-git", "--json"]);
+    let body = stdout(&out);
+    assert_valid_json(&body);
+    for field in [
+        r#""schema": "bloodrust-new/v1""#,
+        r#""dir": "hello-world""#,
+        r#""kind": "bin""#,
+        r#""package": "hello-world""#,
+        r#""blood_kernel": false"#,
+        "created_files",
+        "linker",
+        "cranelift",
+        "next_steps",
+    ] {
+        assert!(body.contains(field), "{body}");
+    }
+    let dir = root.0.join("hello-world");
+    assert!(!dir.join(".git").exists());
+    starter_command(&dir, "cargo", &["test"]);
+    starter_command(&dir, DIRECT, &["gate"]);
+}
+
+#[test]
+fn new_library_and_kernel() {
+    let root = Project::new("starter-lib");
+    for name in ["plain", "accelerated"] {
+        let mut args = vec!["new", name, "--lib", "--no-git"];
+        if name == "accelerated" {
+            args.push("--blood-kernel");
+        }
+        starter_command(&root.0, DIRECT, &args);
+        let dir = root.0.join(name);
+        assert!(!dir.join("src/main.rs").exists());
+        starter_command(&dir, "cargo", &["test"]);
+        if name == "accelerated" {
+            assert!(dir.join("build.rs").is_file());
+            assert!(dir.join("kernels/hot_kernel.c").is_file());
+            let tests = starter_command(&dir, "cargo", &["test", "--features", "blood-kernels"]);
+            assert!(stdout(&tests).contains("oracle_parity ... ok"));
+        }
+    }
+}
+
+#[test]
+fn new_preview_and_overwrite() {
+    let root = Project::new("preview");
+    let args = ["new", "demo", "--path", "custom", "--no-git"];
+    let mut preview = args.to_vec();
+    preview.extend(["--dry-run", "--json"]);
+    assert_valid_json(&stdout(&starter_command(&root.0, DIRECT, &preview)));
+    assert!(!root.0.join("custom").exists());
+    assert_code(&root.run(&["bloodrust", "new", "demo", "--dry-run"]), 0);
+    root.write("custom/keep", "preserved");
+    assert!(!root.run(&args).status.success());
+    let mut force = args.to_vec();
+    force.push("--force");
+    starter_command(&root.0, DIRECT, &force);
+    assert_eq!(root.read("custom/keep"), "preserved");
+    for bad in ["../escape", "1demo", "fn", "bad name", "a.b"] {
+        assert!(!root.run(&["new", bad, "--dry-run"]).status.success());
+    }
+}
+
+#[test]
+fn both_invocations_agree_on_help_version_and_init() {
+    let root = Project::new("aliases");
+    starter_command(
+        &root.0,
+        "cargo",
+        &["init", "--lib", "--name", "sample", "--vcs", "none"],
+    );
+    for args in [
+        vec!["--help"],
+        vec!["--version"],
+        vec!["new", "--help"],
+        vec!["init", "--json", "--dry-run", "--write-profiles"],
+    ] {
+        let direct = starter_command(&root.0, DIRECT, &args);
+        let mut cargo = vec!["bloodrust"];
+        cargo.extend(&args);
+        let plugin = root.run(&cargo);
+        assert_code(&plugin, 0);
+        assert_eq!(direct.stdout, plugin.stdout);
+        if args[0] == "init" {
+            assert_valid_json(&stdout(&direct));
+        }
+    }
+    assert!(!root.0.join("bloodrust.toml").exists());
+    let original = root.read("Cargo.toml");
+    let direct = starter_command(&root.0, DIRECT, &["init", "--json", "--write-profiles"]);
+    let manifest = root.read("Cargo.toml");
+    assert!(manifest.contains("[profile.release-dev]"));
+    root.write("Cargo.toml", &original);
+    fs::remove_file(root.0.join("bloodrust.toml")).unwrap();
+    fs::remove_file(root.0.join(".cargo/config.toml")).unwrap();
+    let plugin = root.run(&["bloodrust", "init", "--json", "--write-profiles"]);
+    assert_code(&plugin, 0);
+    assert_eq!(direct.stdout, plugin.stdout);
+    assert_eq!(manifest, root.read("Cargo.toml"));
+}

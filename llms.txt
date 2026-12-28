@@ -2,6 +2,11 @@
 
 > bloodrust is an extreme-performance, agent-first Rust stack: faster dev builds, faster release binaries, and verification gates (unsafe audits, differential oracles, Miri) that coding agents can run and trust. Site: https://bloodrust.dev. Source: https://github.com/cargopete/bloodrust
 
+From the source checkout, `cargo install --path crates/cargo-bloodrust` installs
+both `bloodrust` and `cargo-bloodrust`. Use `bloodrust new my-app` to start a
+project or `bloodrust init --write-profiles` in an existing Cargo project.
+Both commands also work as `cargo bloodrust new` and `cargo bloodrust init`.
+
 Humans do not need to learn bloodrust. Give your coding agent one prompt:
 
 - Audit:

@@ -7,6 +7,11 @@ description: Audit or rewrite a Rust project to bloodrust standards. Use when as
 
 Site: https://bloodrust.dev. Machine-readable guide: https://bloodrust.dev/llms.txt
 
+From the source checkout, `cargo install --path crates/cargo-bloodrust` installs
+both `bloodrust` and `cargo-bloodrust`. Use `bloodrust new my-app` to start a
+project or `bloodrust init --write-profiles` in an existing Cargo project.
+Both commands also work as `cargo bloodrust new` and `cargo bloodrust init`.
+
 ## Install
 
 ```sh
