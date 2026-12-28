@@ -52,6 +52,7 @@ COMMANDS:
     init     Scaffold .cargo/config.toml, bloodrust.toml and release profiles
     gate     Agent-trust CI preset: unsafe audit, oracle and Miri (JSON for agents)
     card     Before/after speedup receipt for terminal or SVG (share on X)
+    build    Compile debug IR with --blood-llvm
     bench    Measure build, artifacts, benchmark, oracle and CI cost; write proof files
     audit    Static and build audit for unsafe, allocations, config and deps
     slim     Compile-time and target/ disk hill-climber (alias: compile-audit)
@@ -532,6 +533,7 @@ fn dispatch(args: &[String]) -> i32 {
         "-h" | "--help" | "help" => {
             if let Some(sub) = rest.first().map(String::as_str) {
                 match sub {
+                    "build" => print!("{BUILD_HELP}"),
                     "new" => print!("{NEW_HELP}"),
                     "init" => print!("{INIT_HELP}"),
                     "gate" => print!("{GATE_HELP}"),
@@ -573,6 +575,7 @@ fn dispatch(args: &[String]) -> i32 {
                 1
             }
         },
+        "build" => run_build(rest),
         "init" => run_init(rest),
         "gate" => run_gate(rest),
         "card" => run_card(rest),
@@ -599,6 +602,38 @@ fn dispatch(args: &[String]) -> i32 {
             eprintln!("error: unknown command `{other}`");
             eprintln!("Run `bloodrust --help` for usage.");
             2
+        }
+    }
+}
+
+const BUILD_HELP: &str = "bloodrust build --blood-llvm INPUT.ll -o OUTPUT.o [--dry-run]\n";
+
+fn run_build(args: &[String]) -> i32 {
+    if matches!(args, [arg] if arg == "--help" || arg == "-h") {
+        print!("{BUILD_HELP}");
+        return 0;
+    }
+    let dry = args.last().is_some_and(|arg| arg == "--dry-run");
+    let args = &args[..args.len() - usize::from(dry)];
+    let [flag, input, output_flag, output] = args else {
+        eprint!("{BUILD_HELP}");
+        return 2;
+    };
+    if flag != "--blood-llvm" || output_flag != "-o" || !input.ends_with(".ll") || input == output {
+        eprint!("{BUILD_HELP}");
+        return 2;
+    }
+    let mut command = std::process::Command::new("blood-llvm");
+    command.args(&args[1..]);
+    if dry {
+        println!("{command:?}");
+        return 0;
+    }
+    match command.status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(err) => {
+            eprintln!("blood-llvm: {err}");
+            1
         }
     }
 }

@@ -1898,3 +1898,36 @@ fn both_invocations_agree_on_help_version_and_init() {
     assert_eq!(direct.stdout, plugin.stdout);
     assert_eq!(manifest, root.read("Cargo.toml"));
 }
+
+#[test]
+fn blood_llvm_requires_opt_in_and_previews_ir_build() {
+    let project = Project::new("blood-llvm");
+    let out = project.run(&["build", "--blood-llvm", "my kernel.ll", "-o", "out.o", "--dry-run"]);
+    assert!(out.status.success());
+    assert!(stdout(&out).contains("blood-llvm"));
+    assert!(stdout(&out).contains("my kernel.ll"));
+    assert!(!project.0.join("out.o").exists());
+    for args in [
+        &["build", "kernel.ll", "-o", "out.o"][..],
+        &["build", "--blood-llvm", "kernel.bc", "-o", "out.o"],
+        &["build", "--blood-llvm", "kernel.ll", "-o"],
+    ] {
+        assert_eq!(project.run(args).status.code(), Some(2));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn blood_llvm_forwards_arguments_and_backend_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::new("blood-llvm-error");
+    project.write("blood-llvm", "#!/bin/sh\n[ \"$#\" = 3 ] && [ \"$1\" = 'my kernel.ll' ] && [ \"$2\" = -o ] && [ \"$3\" = out.o ] || exit 1\necho unsupported >&2\nexit 2\n");
+    fs::set_permissions(project.0.join("blood-llvm"), fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_cargo-bloodrust"))
+        .env("PATH", &project.0)
+        .args(["build", "--blood-llvm", "my kernel.ll", "-o", "out.o"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(out.stderr, b"unsupported\n");
+}
