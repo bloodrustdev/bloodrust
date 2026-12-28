@@ -169,7 +169,39 @@ fn edge(mut b: Vec<u8>, mut f: Frame, blocks: Vec<Block>, ids: Map<str,u64>, src
     le(mut b,0,4)
 }
 
+// A single-use chain can stay in RAX throughout. Validate before emitting.
+fn accumulator(mut o: Object, h: Vec<str>, rows: Vec<Vec<str>>) -> bool fails { Bad } {
+    if h.len() != 5 || h[1] != "i64" || h[3] != "i64" || rows.len() == 0 { return false }
+    let end = rows.len()-1
+    for i in 0..rows.len() {
+        let r = rows[i].view_of()
+        let prev = if i == 0 { h[4].clone() } else { rows[i-1][0].clone() }
+        if i == end {
+            if r.len() != 3 || r[0] != "ret" || r[1] != "i64" || r[2] != prev { return false }
+        } else if r.len() != 6 || r[1] != "=" || r[3] != "i64" || r[4] != prev || r[5].starts_with("%") || r[5].starts_with("@") ||
+                  (r[2] != "add" && r[2] != "sub" && r[2] != "mul" && r[2] != "xor" && r[2] != "and" && r[2] != "or") { return false }
+    }
+    let start = o.code.len()
+    emit(mut o.code,[72,137,248])
+    for i in 0..end {
+        let r = rows[i].view_of()
+        o.code.push(72)
+        o.code.push(185)
+        le(mut o.code,number(r[5])?,8)
+        o.code.push(72)
+        if r[2] == "mul" { o.code.push(15); o.code.push(175); o.code.push(193) }
+        else {
+            o.code.push(if r[2] == "add" { 1 } else if r[2] == "sub" { 41 } else if r[2] == "xor" { 49 } else if r[2] == "and" { 33 } else { 9 })
+            o.code.push(200)
+        }
+    }
+    o.code.push(195)
+    o.symbols.push(Symbol { name: h[2].clone(), start: start, size: o.code.len()-start, section: 1 })
+    true
+}
+
 fn lower(mut o: Object, h: Vec<str>, blocks: Vec<Block>) fails { Bad } {
+    if blocks.len() == 1 && accumulator(mut o,h,blocks[0].rows)? { return }
     let path = order(blocks)?
     let f = layout(h,blocks,path)
     let ids = Map.new<str,u64>()
@@ -247,11 +279,24 @@ fn lower(mut o: Object, h: Vec<str>, blocks: Vec<Block>) fails { Bad } {
                 } else if r.len() != 3 { fail bad("invalid branch") }
                 edge(mut o.code,mut f,blocks,ids,blocks[i].name,r[r.len()-1])?
             } else if r[0] == "store" && r.len() >= 5 { memory(mut o.code,f,r)? }
+            else if r[0] == "copy" || r[0] == "fill" {
+                read_value(mut o.code,f,r[1],7)?
+                read_value(mut o.code,f,r[2],if r[0] == "copy" { 6 } else { 0 })?
+                read_value(mut o.code,f,r[3],1)?
+                emit(mut o.code,[243,if r[0] == "copy" { 164 } else { 170 }])
+            }
             else if r[0] == "call" { invoke(mut o,f,r,0)? }
             else if r.len() >= 4 && r[1] == "=" {
                 let op = r[2].clone()
                 if op == "phi" { continue }
-                if op == "call" { invoke(mut o,f,r,2)? }
+                if op == "sadd_checked" {
+                    read_value(mut o.code,f,r[4],0)?
+                    read_value(mut o.code,f,r[5],1)?
+                    // add; seto cl; movzx ecx,cl; store the flag separately.
+                    emit(mut o.code,[72,1,200,15,144,193,15,182,201,72,137,141])
+                    disp(mut o.code,f,"${r[0]}:overflow")?
+                } else if op == "extract" { read_value(mut o.code,f,r[3],0)? }
+                else if op == "call" { invoke(mut o,f,r,2)? }
                 else if op == "load" || op == "alloca" || op == "getelementptr" { memory(mut o.code,f,r)? }
                 else if op == "select" && r.len() == 9 {
                     read_value(mut o.code,f,r[4],2)?

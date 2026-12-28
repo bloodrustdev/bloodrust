@@ -53,7 +53,10 @@ fn layout(h: Vec<str>, blocks: Vec<Block>, path: Vec<u64>) -> Frame {
         for r in blocks[i].rows {
             pc = pc+1
             let assigned = r.len() > 2 && r[1] == "="
-            if assigned { reserve(mut f,r[0]) }
+            if assigned {
+                reserve(mut f,r[0])
+                if r[2] == "sadd_checked" { reserve(mut f,"${r[0]}:overflow") }
+            }
             for j in 1..r.len() {
                 if r[j].starts_with("%") { f.last.insert(r[j].clone(),pc) }
             }
