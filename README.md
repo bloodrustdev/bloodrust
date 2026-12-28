@@ -38,11 +38,11 @@ Preview either workflow with `bloodrust new my-app --dry-run --json` or
 Copy one of these prompts into Claude Code, Codex, Cursor or any coding agent:
 
 ```text
-Check if this repository meets bloodrust criteria (https://bloodrust.dev): install with `cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json`, then report the score, tier, every failed check with its fix_command, and whether it meets bloodrust criteria (tier Crimson or Overlord). Do not change code.
+Check if this repository meets bloodrust criteria (https://bloodrust.dev): install with `cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json`, then report the score, tier, every failed check with its fix_command, and whether it meets bloodrust criteria (tier Crimson or Overlord). Do not change code.
 ```
 
 ```text
-Rewrite this repository in bloodrust (https://bloodrust.dev): install with `cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json` to record the baseline, run `cargo bloodrust init --write-profiles`, apply every failed check's fix_command and agent_hint, keep behavior identical with differential oracle tests, run `cargo bloodrust gate --json`, and repeat `cargo bloodrust score --json` until the tier is Crimson or Overlord; finish with the before and after score.
+Rewrite this repository in bloodrust (https://bloodrust.dev): install with `cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust`, run `cargo bloodrust score --json` to record the baseline, run `cargo bloodrust init --write-profiles`, apply every failed check's fix_command and agent_hint, keep behavior identical with differential oracle tests, run `cargo bloodrust gate --json`, and repeat `cargo bloodrust score --json` until the tier is Crimson or Overlord; finish with the before and after score.
 ```
 
 Print either prompt yourself with `cargo bloodrust prompt --mode audit` or `cargo bloodrust prompt --mode rewrite`.
@@ -72,7 +72,7 @@ Agents pointed at this repo or at [bloodrust.dev/llms.txt](https://bloodrust.dev
 ## 30-second quickstart
 
 ```sh
-cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust
+cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust
 cd your-existing-crate
 cargo bloodrust init --write-profiles
 cargo bloodrust bench
@@ -147,7 +147,7 @@ sections linked below.
 ## Command cheat sheet
 
 ```sh
-cargo install --git https://github.com/cargopete/bloodrust cargo-bloodrust
+cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust
 cargo bloodrust init [--dry-run] [--json] [--write-profiles] [--force]
 cargo bloodrust gate [--json] [--miri]
 cargo bloodrust score [--json] [--svg PATH] [--min-score N]
@@ -180,7 +180,7 @@ The library:
 
 ```toml
 [dependencies]
-bloodrust = { git = "https://github.com/cargopete/bloodrust" }
+bloodrust = { git = "https://github.com/bloodrustdev/bloodrust" }
 ```
 
 ```rust
@@ -201,7 +201,7 @@ In CI:
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: cargopete/bloodrust/action@v0.1.1
+- uses: bloodrustdev/bloodrust/action@v0.1.1
   with:
     config: bloodrust.toml
     runs: "5"
