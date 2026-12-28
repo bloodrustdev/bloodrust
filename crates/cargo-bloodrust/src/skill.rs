@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-const EMBEDDED_SKILL: &str = include_str!("../../../skills/bloodrust/SKILL.md");
+pub(crate) const EMBEDDED_SKILL: &str = include_str!("../../../skills/bloodrust/SKILL.md");
 
 const AGENTS_SNIPPET: &str = "\
 ## bloodrust (agents)
