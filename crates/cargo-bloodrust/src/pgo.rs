@@ -545,27 +545,42 @@ fn plan_to_json(plan: &Plan) -> Json {
 }
 
 fn print_plan(plan: &Plan) {
-    println!("pgo plan (dry-run)");
-    println!("root: {}", plan.root_string());
-    println!("profile: {}", plan.profile);
-    println!("native: {}", plan.native);
-    println!("bolt: {}", plan.bolt);
-    println!("workload: {}", plan.target.workload_description(&plan.workload));
-    println!("toolchain: {}", plan.toolchain.as_deref().unwrap_or("default"));
+    let mut receipt_out = crate::style::Receipt::new("pgo", "dry run");
+    receipt_line!(receipt_out, "pgo plan (dry-run)");
+    receipt_line!(receipt_out, "root: {}", plan.root_string());
+    receipt_line!(receipt_out, "profile: {}", plan.profile);
+    receipt_line!(receipt_out, "native: {}", plan.native);
+    receipt_line!(receipt_out, "bolt: {}", plan.bolt);
+    receipt_line!(
+        receipt_out,
+        "workload: {}",
+        plan.target.workload_description(&plan.workload)
+    );
+    receipt_line!(
+        receipt_out,
+        "toolchain: {}",
+        plan.toolchain.as_deref().unwrap_or("default")
+    );
     for lookup in [&plan.tools.profdata, &plan.tools.bolt, &plan.tools.perf] {
         match &lookup.path {
-            Some(path) => println!("tool {}: {}", lookup.name, path.display()),
-            None => println!("tool {}: missing ({})", lookup.name, lookup.searched_summary()),
+            Some(path) => receipt_line!(receipt_out, "tool {}: {}", lookup.name, path.display()),
+            None => receipt_line!(
+                receipt_out,
+                "tool {}: missing ({})",
+                lookup.name,
+                lookup.searched_summary()
+            ),
         }
     }
-    println!("stages:");
+    receipt_line!(receipt_out, "stages:");
     for (index, (stage, command, env)) in plan.stages().into_iter().enumerate() {
-        println!("  {}. {}:", index + 1, stage);
-        println!("     command: {command}");
+        receipt_line!(receipt_out, "  {}. {}:", index + 1, stage);
+        receipt_line!(receipt_out, "     command: {command}");
         for (key, value) in env {
-            println!("     env {key}={value}");
+            receipt_line!(receipt_out, "     env {key}={value}");
         }
     }
+    receipt_out.finish();
 }
 
 struct RunReceipt {
@@ -694,18 +709,22 @@ fn run_pipeline(plan: &Plan) -> Result<RunReceipt, String> {
 }
 
 fn print_receipt(plan: &Plan, receipt: &RunReceipt) {
-    println!("pgo receipt");
-    println!(
+    let mut receipt_out = crate::style::Receipt::new("pgo", "receipt");
+    receipt_line!(receipt_out, "pgo receipt");
+    receipt_line!(
+        receipt_out,
         "host: {}-{}  {}",
         std::env::consts::OS,
         std::env::consts::ARCH,
         rustc_version_for(plan.toolchain.as_deref())
     );
-    println!("profile: {}  native: {}", plan.profile, plan.native);
-    println!("output: {}", receipt.output_path.display());
+    receipt_line!(receipt_out, "profile: {}  native: {}", plan.profile, plan.native);
+    receipt_line!(receipt_out, "output: {}", receipt.output_path.display());
     if let Ok(meta) = fs::metadata(&receipt.output_path) {
-        println!("binary_bytes: {}", meta.len());
+        receipt_line!(receipt_out, "binary_bytes: {}", meta.len());
     }
+    receipt_out.done("pgo pipeline completed");
+    receipt_out.finish();
 }
 
 pub fn run(opts: &PgoOptions) -> i32 {

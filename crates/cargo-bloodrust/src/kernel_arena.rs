@@ -456,39 +456,61 @@ fn print_receipt(
     parity_ok: bool,
     speedup: Option<f64>,
 ) {
-    println!("arena receipt: {}", bench.name);
-    println!("oracle_check: {}", bench.oracle_check);
-    println!("warmup: {}  iterations: {}", bench.warmup, bench.iterations);
-    println!("rust: {}", rust.command);
-    println!("blood: {}", blood.command);
+    let mut receipt_out = crate::style::Receipt::new("arena", "receipt");
+    if crate::style::enabled() {
+        if let Some(v) = speedup {
+            receipt_out.hero(
+                &format!("{v:.3}x"),
+                "RUST TIME / BLOOD TIME",
+                verdict == Verdict::ShipBlood,
+            );
+        }
+        let r: Vec<f64> = rust.samples.iter().map(|s| s.ns).collect();
+        let b: Vec<f64> = blood.samples.iter().map(|s| s.ns).collect();
+        receipt_out.bars(&[("RUST", median(&r), "ns"), ("BLOOD", median(&b), "ns")]);
+    }
+    receipt_line!(receipt_out, "arena receipt: {}", bench.name);
+    receipt_line!(receipt_out, "oracle_check: {}", bench.oracle_check);
+    receipt_line!(
+        receipt_out,
+        "warmup: {}  iterations: {}",
+        bench.warmup,
+        bench.iterations
+    );
+    receipt_line!(receipt_out, "rust: {}", rust.command);
+    receipt_line!(receipt_out, "blood: {}", blood.command);
     let rust_ns: Vec<f64> = rust.samples.iter().map(|s| s.ns).collect();
     let blood_ns: Vec<f64> = blood.samples.iter().map(|s| s.ns).collect();
-    println!(
+    receipt_line!(
+        receipt_out,
         "rust median / p95 / min ns: {:?} / {:?} / {:?}",
         median(&rust_ns),
         p95(&rust_ns),
         min_sample(&rust_ns)
     );
-    println!(
+    receipt_line!(
+        receipt_out,
         "blood median / p95 / min ns: {:?} / {:?} / {:?}",
         median(&blood_ns),
         p95(&blood_ns),
         min_sample(&blood_ns)
     );
-    println!(
+    receipt_line!(
+        receipt_out,
         "speedup (rust_ns/blood_ns): {}",
         speedup
             .map(|v| format!("{v:.3}"))
             .unwrap_or_else(|| String::from("n/a"))
     );
-    println!("parity_ok: {parity_ok}");
-    println!("verdict: {}", verdict.as_str());
+    receipt_line!(receipt_out, "parity_ok: {parity_ok}");
+    receipt_line!(receipt_out, "verdict: {}", verdict.as_str());
     if let Some(err) = &rust.failure {
-        println!("rust failure: {err}");
+        receipt_line!(receipt_out, "rust failure: {err}");
     }
     if let Some(err) = &blood.failure {
-        println!("blood failure: {err}");
+        receipt_line!(receipt_out, "blood failure: {err}");
     }
+    receipt_out.finish();
 }
 
 pub fn run(opts: &ArenaOptions) -> i32 {

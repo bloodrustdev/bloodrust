@@ -2,6 +2,15 @@
 //
 // Works as `bloodrust <command>`, `cargo-bloodrust <command>` and `cargo bloodrust <command>`.
 
+macro_rules! receipt_line {
+    ($receipt:ident) => {
+        $receipt.write(format_args!(""))
+    };
+    ($receipt:ident, $($arg:tt)*) => {
+        $receipt.write(format_args!($($arg)*))
+    };
+}
+
 mod agent_cache;
 mod audit;
 mod autotune;
@@ -126,6 +135,8 @@ Options:
     --config PATH    bloodrust.toml path (default: ./bloodrust.toml)
     --json           Emit one bloodrust-gate/v1 object on stdout
     --miri           Fail when Miri is not available
+
+    --plain      Disable ANSI colors in terminal output
 ";
 
 const CARD_HELP: &str = "\
@@ -168,6 +179,8 @@ Options:
                  after a 1-line edit. A source file is edited with a harmless
                  comment and always restored byte-for-byte. Also enabled by
                  [ci_cost] enabled = true in bloodrust.toml.
+
+    --plain      Disable ANSI colors in terminal output
 ";
 
 const AUDIT_HELP: &str = "\
@@ -181,6 +194,8 @@ Options:
     --dir PATH    Project directory to audit (default: .)
     --json        Emit a single JSON report on stdout
     --strict      Exit non-zero when errors are found
+
+    --plain      Disable ANSI colors in terminal output
 ";
 
 const SLIM_HELP: &str = "\
@@ -268,6 +283,8 @@ Options:
     --json              Emit one compact bloodrust-pgo/v1 receipt on stdout
     --dry-run           Print the three pipeline stages (commands and env) only
     --keep-temp         Keep target/bloodrust-pgo-* scratch directories
+
+    --plain      Disable ANSI colors in terminal output
 ";
 
 const ARENA_HELP: &str = "\
@@ -296,6 +313,8 @@ Options:
     --warmup N          Warmup iterations (default: 1)
     --path DIR          Workspace directory (default: .)
     --json              Emit bloodrust-arena/v1 JSON on stdout
+
+    --plain      Disable ANSI colors in terminal output
 ";
 
 const FORGE_HELP: &str = "\
@@ -320,6 +339,8 @@ Options:
     --json              Emit one compact JSON receipt on stdout
     --dry-run           Print detected tool paths and planned commands only
     --keep-temp         Keep the per-stage target dirs under target/bloodrust-forge-*
+
+    --plain      Disable ANSI colors in terminal output
 ";
 
 const RECHECK_HELP: &str = "\
@@ -451,6 +472,8 @@ Options:
     --               Remaining arguments are the command argv
 
 A failed honesty check (honesty.ok == false) sets verdict to fail and exits 1.
+
+    --plain      Disable ANSI colors in terminal output
 ";
 
 const ROUNDTRIP_HELP: &str = "\
@@ -791,6 +814,8 @@ fn run_gate(args: &[String]) -> i32 {
             },
             "--json" => opts.json = true,
             "--miri" => opts.miri = true,
+            "--plain" if inline.is_some() => return usage_error("`--plain` does not take a value", GATE_HELP),
+            "--plain" => crate::style::force_plain(),
             other => return usage_error(&format!("unknown option `{other}`"), GATE_HELP),
         }
     }
@@ -865,6 +890,8 @@ fn run_bench(args: &[String]) -> i32 {
                 },
                 Err(err) => return usage_error(&err, BENCH_HELP),
             },
+            "--plain" if inline.is_some() => return usage_error("`--plain` does not take a value", BENCH_HELP),
+            "--plain" => crate::style::force_plain(),
             other => return usage_error(&format!("unknown option `{other}`"), BENCH_HELP),
         }
     }
@@ -887,6 +914,8 @@ fn run_audit(args: &[String]) -> i32 {
             },
             "--json" => opts.json = true,
             "--strict" => opts.strict = true,
+            "--plain" if inline.is_some() => return usage_error("`--plain` does not take a value", AUDIT_HELP),
+            "--plain" => crate::style::force_plain(),
             other => return usage_error(&format!("unknown option `{other}`"), AUDIT_HELP),
         }
     }
@@ -1048,6 +1077,8 @@ fn run_pgo(args: &[String]) -> i32 {
             "--json" => opts.json = true,
             "--dry-run" => opts.dry_run = true,
             "--keep-temp" => opts.keep_temp = true,
+            "--plain" if inline.is_some() => return usage_error("`--plain` does not take a value", PGO_HELP),
+            "--plain" => crate::style::force_plain(),
             other => return usage_error(&format!("unknown option `{other}`"), PGO_HELP),
         }
     }
@@ -1103,6 +1134,8 @@ fn run_arena(args: &[String]) -> i32 {
                 Err(err) => return usage_error(&err, ARENA_HELP),
             },
             "--json" => opts.json = true,
+            "--plain" if inline.is_some() => return usage_error("`--plain` does not take a value", ARENA_HELP),
+            "--plain" => crate::style::force_plain(),
             other => return usage_error(&format!("unknown option `{other}`"), ARENA_HELP),
         }
     }
@@ -1149,6 +1182,8 @@ fn run_forge(args: &[String]) -> i32 {
             "--json" => opts.json = true,
             "--dry-run" => opts.dry_run = true,
             "--keep-temp" => opts.keep_temp = true,
+            "--plain" if inline.is_some() => return usage_error("`--plain` does not take a value", FORGE_HELP),
+            "--plain" => crate::style::force_plain(),
             other => return usage_error(&format!("unknown option `{other}`"), FORGE_HELP),
         }
     }
@@ -1404,6 +1439,8 @@ fn run_perf(args: &[String]) -> i32 {
             },
             "--json" => opts.json = true,
             other if !other.starts_with('-') => opts.argv.push(other.to_owned()),
+            "--plain" if inline.is_some() => return usage_error("`--plain` does not take a value", PERF_HELP),
+            "--plain" => crate::style::force_plain(),
             other => return usage_error(&format!("unknown option `{other}`"), PERF_HELP),
         }
     }

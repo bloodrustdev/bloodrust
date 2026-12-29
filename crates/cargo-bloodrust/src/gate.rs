@@ -247,16 +247,28 @@ pub fn run(opts: &GateOptions) -> i32 {
         ]);
         print!("{}", json.to_pretty());
     } else {
-        println!("bloodrust gate: {}", dir.display());
+        let mut receipt_out = crate::style::Receipt::new("gate", "receipt");
+        if crate::style::enabled() {
+            let count = steps.iter().filter(|step| step.status == StepStatus::Pass).count();
+            let skipped = steps.iter().filter(|step| step.status == StepStatus::Skip).count();
+            receipt_out.hero(
+                &format!("{count}/{}", steps.len()),
+                &format!("CHECKS PASSED // {skipped} SKIPPED"),
+                pass,
+            );
+            receipt_out.summary_bar(count, steps.len());
+        }
+        receipt_line!(receipt_out, "bloodrust gate: {}", dir.display());
         for step in &steps {
             let label = match step.status {
                 StepStatus::Pass => "PASS",
                 StepStatus::Fail => "FAIL",
                 StepStatus::Skip => "SKIP",
             };
-            println!("  {label}  {}  {}", step.name, step.detail);
+            receipt_line!(receipt_out, "  {label}  {}  {}", step.name, step.detail);
         }
-        println!("verdict: {}", verdict(&steps));
+        receipt_line!(receipt_out, "verdict: {}", verdict(&steps));
+        receipt_out.finish();
     }
 
     if pass {
