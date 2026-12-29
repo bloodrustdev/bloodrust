@@ -26,6 +26,28 @@
           "value": "public, max-age=86400"
         }
       ]
+    },
+    {
+      "source": "/",
+      "headers": [
+        {
+          "key": "Vary",
+          "value": "User-Agent"
+        }
+      ]
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(?:Android|iPhone|iPod|Mobile).*"
+        }
+      ],
+      "destination": "/mobile"
     }
   ]
 }
