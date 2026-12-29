@@ -79,7 +79,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
     let linkers = slim::detect_linkers();
     let linker = slim::pick_linker(&linkers);
-    let cranelift = slim::probe_cranelift().available();
+    // Cranelift stays opt-in (cargo bloodrust init --cranelift): stock nightly
+    // Cranelift does not unwind, so Drop is skipped and catch_unwind never returns Err.
+    let cranelift = false;
     let config = init::render_cargo_config(cranelift, false, false, &linkers);
     let feature = if kernel {
         "build = \"build.rs\"\n\n[features]\nblood-kernels = []\n"

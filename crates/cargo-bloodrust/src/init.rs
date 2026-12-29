@@ -1,9 +1,7 @@
 //! `cargo bloodrust init`: scaffold fast-compile config, budgets and profiles.
 
 use crate::json::Json;
-use crate::slim::{
-    detect_linkers, linker_rustflags_toml, pick_linker, probe_cranelift, write_bald_shim, write_wild_shim,
-};
+use crate::slim::{detect_linkers, linker_rustflags_toml, pick_linker, write_bald_shim, write_wild_shim};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -153,12 +151,13 @@ fn parse_package_name(text: &str) -> Option<String> {
     None
 }
 
+/// The Cranelift clif alias is opt-in only (--cranelift). Stock nightly
+/// Cranelift does not unwind, so it is never enabled just because it is installed.
 fn use_cranelift(opts: &InitOptions) -> bool {
-    match opts.cranelift {
-        Some(v) => v,
-        None => probe_cranelift().available(),
-    }
+    opts.cranelift.unwrap_or(false)
 }
+
+pub const CRANELIFT_UNWIND_WARNING: &str = "warning: Cranelift is experimental here. Stock nightly Cranelift does not unwind: a panic aborts the process without running Drop, and std::panic::catch_unwind never returns Err. Use it only for code that does not rely on unwinding, and keep LLVM for tests and anything that panics.";
 
 /// Renders `.cargo/config.toml` with platform-appropriate linker flags.
 pub fn render_cargo_config(
@@ -219,6 +218,8 @@ pub fn render_cargo_config(
         // A nightly-only profile key would prevent stable Cargo from loading the project.
         out.push_str(
             r#"
+# Opt-in Cranelift dev backend. WARNING: stock nightly Cranelift does not unwind:
+# a panic aborts without running Drop, and catch_unwind never returns Err.
 # Run cargo +nightly clif to build with the Cranelift dev backend.
 [alias]
 clif = ["build", "-Zcodegen-backend", "--config", 'profile.dev.codegen-backend="cranelift"']
@@ -491,6 +492,9 @@ pub fn run(opts: &InitOptions) -> i32 {
     let dir = &opts.dir;
     let linkers = detect_linkers();
     let cranelift = use_cranelift(opts);
+    if cranelift {
+        eprintln!("{CRANELIFT_UNWIND_WARNING}");
+    }
     let project = inspect_project(dir);
 
     if opts.dry_run {
