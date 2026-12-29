@@ -8,6 +8,9 @@ import yaml
 root = Path(__file__).resolve().parents[1] / "skills"
 files = set(root.rglob("*.md"))
 files.update(d / "SKILL.md" for d in root.iterdir() if d.is_dir())
+required = ("design-principles", "project-goals", "empirical-research")
+for base in (root, root.parent / ".claude/skills"):
+    files.update(base / name / "SKILL.md" for name in required)
 errors = []
 for path in sorted(files):
     if not path.is_file():
@@ -43,4 +46,4 @@ for path in sorted(files):
                 errors.append(f"{path}: missing anchor {url.fragment}")
 if errors:
     raise SystemExit("\n".join(errors))
-print(f"Validated {len(files)} Markdown files in skills/")
+print(f"Validated {len(files)} Markdown files in skills/ and required project skills")

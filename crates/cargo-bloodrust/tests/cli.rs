@@ -1816,6 +1816,15 @@ fn new_binary_builds_and_passes_gate() {
     }
     let dir = root.0.join("hello-world");
     assert!(!dir.join(".git").exists());
+    for name in ["design-principles", "project-goals", "empirical-research"] {
+        let relative = format!(".claude/skills/{name}/SKILL.md");
+        assert!(body.contains(&relative));
+        let expected =
+            fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../skills/{name}/SKILL.md")))
+                .unwrap();
+        assert_eq!(fs::read_to_string(dir.join(relative)).unwrap(), expected);
+    }
+
     starter_command(&dir, "cargo", &["test"]);
     starter_command(&dir, DIRECT, &["gate"]);
 }
@@ -1831,6 +1840,9 @@ fn new_library_and_kernel() {
         starter_command(&root.0, DIRECT, &args);
         let dir = root.0.join(name);
         assert!(!dir.join("src/main.rs").exists());
+        for name in ["design-principles", "project-goals", "empirical-research"] {
+            assert!(dir.join(format!(".claude/skills/{name}/SKILL.md")).is_file());
+        }
         starter_command(&dir, "cargo", &["test"]);
         if name == "accelerated" {
             assert!(dir.join("build.rs").is_file());
