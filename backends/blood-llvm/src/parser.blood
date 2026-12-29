@@ -3,27 +3,6 @@ namespace fast;
 // Scan delimiters once. Keep quoted byte strings intact.
 fn tokens(line: str) -> Vec<str> {
     let bytes = std.bytes.of_str(line)
-    // Recognize plain binary assignments without growing a token vector
-    // or copying the punctuation and type. Other spellings use the scanner.
-    let n = bytes.len()
-    let a: u64 = 0
-    while a < n && bytes[a] == 32 { a = a+1 }
-    if a < n && bytes[a] == 37 {
-        let b = a+1
-        while b < n && bytes[b] > 32 { b = b+1 }
-        if b+14 < n && line[b..b+3] == " = " && line[b+6..b+12] == " i64 %" {
-            let op = line[b+3..b+6]
-            let c = b+12
-            while c < n && bytes[c] > 32 && bytes[c] != 44 { c = c+1 }
-            if c+2 < n && bytes[c] == 44 && bytes[c+1] == 32 {
-                let d = c+2
-                while d < n && bytes[d] >= 48 && bytes[d] <= 57 { d = d+1 }
-                if d == n {
-                    return [line[a..b].clone(),"=",op.clone(),"i64",line[b+11..c].clone(),line[c+2..n].clone()]
-                }
-            }
-        }
-    }
     let row: Vec<str> = []
     let start: u64 = 0
     let skip: u64 = 0
