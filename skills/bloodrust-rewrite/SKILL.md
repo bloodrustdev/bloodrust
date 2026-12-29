@@ -12,3 +12,7 @@ description: Apply measured build and hot-path optimizations to a Rust crate or 
 5. For an optional Blood kernel isolate a C ABI behind a feature. Validate lengths, alignment, output capacity and aliasing before crossing it. Keep Rust ownership and fallback. Compare both native paths byte for byte including error status.
 
 Run project tests, differential tests, `cargo +nightly miri test -p PACKAGE --lib` on Rust paths and `cargo bloodrust gate --json` with a configured oracle. Require zero mismatches, no Miri errors and repeatable gains beyond noise. Report unavailable checks and revert your regressions. Record final score and timing separately.
+
+## House style
+
+Every bloodrust surface (CLIs, site, posters, issue cards, receipts, videos) follows the Blood Hex house style in [docs/STYLE.md](https://github.com/bloodrustdev/bloodrust/blob/main/docs/STYLE.md). Read it before changing any user-facing output or visual.

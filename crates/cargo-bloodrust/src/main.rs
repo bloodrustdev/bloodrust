@@ -28,6 +28,7 @@ mod roundtrip;
 mod score;
 mod skill;
 mod slim;
+mod style;
 mod toml;
 mod tool;
 mod toolchain;
@@ -528,7 +529,7 @@ fn dispatch(args: &[String]) -> i32 {
         idx = 1;
     }
     let Some(command) = args.get(idx).map(String::as_str) else {
-        print!("{HELP}");
+        style::print_help(HELP);
         return 0;
     };
     let rest = &args[idx + 1..];
@@ -536,35 +537,35 @@ fn dispatch(args: &[String]) -> i32 {
         "-h" | "--help" | "help" => {
             if let Some(sub) = rest.first().map(String::as_str) {
                 match sub {
-                    "build" => print!("{BUILD_HELP}"),
-                    "new" => print!("{NEW_HELP}"),
-                    "init" => print!("{INIT_HELP}"),
-                    "gate" => print!("{GATE_HELP}"),
-                    "card" => print!("{CARD_HELP}"),
-                    "bench" => print!("{BENCH_HELP}"),
-                    "audit" => print!("{AUDIT_HELP}"),
-                    "slim" | "compile-audit" => print!("{SLIM_HELP}"),
-                    "hot-audit" => print!("{HOT_AUDIT_HELP}"),
-                    "cache-audit" | "false-sharing" => print!("{CACHE_AUDIT_HELP}"),
-                    "forge" => print!("{FORGE_HELP}"),
-                    "pgo" => print!("{PGO_HELP}"),
-                    "arena" => print!("{ARENA_HELP}"),
-                    "recheck" => print!("{RECHECK_HELP}"),
-                    "autotune" => print!("{AUTOTUNE_HELP}"),
-                    "perf" => print!("{PERF_HELP}"),
-                    "roundtrip" => print!("{ROUNDTRIP_HELP}"),
-                    "query" => print!("{QUERY_HELP}"),
-                    "skill" | "init-skill" => print!("{SKILL_HELP}"),
-                    "cache" => print!("{CACHE_HELP}"),
-                    "worktree" => print!("{WORKTREE_HELP}"),
-                    "score" => print!("{SCORE_HELP}"),
-                    "prompt" => print!("{PROMPT_HELP}"),
-                    "ci-preset" => print!("{CI_PRESET_HELP}"),
+                    "build" => style::print_help(BUILD_HELP),
+                    "new" => style::print_help(NEW_HELP),
+                    "init" => style::print_help(INIT_HELP),
+                    "gate" => style::print_help(GATE_HELP),
+                    "card" => style::print_help(CARD_HELP),
+                    "bench" => style::print_help(BENCH_HELP),
+                    "audit" => style::print_help(AUDIT_HELP),
+                    "slim" | "compile-audit" => style::print_help(SLIM_HELP),
+                    "hot-audit" => style::print_help(HOT_AUDIT_HELP),
+                    "cache-audit" | "false-sharing" => style::print_help(CACHE_AUDIT_HELP),
+                    "forge" => style::print_help(FORGE_HELP),
+                    "pgo" => style::print_help(PGO_HELP),
+                    "arena" => style::print_help(ARENA_HELP),
+                    "recheck" => style::print_help(RECHECK_HELP),
+                    "autotune" => style::print_help(AUTOTUNE_HELP),
+                    "perf" => style::print_help(PERF_HELP),
+                    "roundtrip" => style::print_help(ROUNDTRIP_HELP),
+                    "query" => style::print_help(QUERY_HELP),
+                    "skill" | "init-skill" => style::print_help(SKILL_HELP),
+                    "cache" => style::print_help(CACHE_HELP),
+                    "worktree" => style::print_help(WORKTREE_HELP),
+                    "score" => style::print_help(SCORE_HELP),
+                    "prompt" => style::print_help(PROMPT_HELP),
+                    "ci-preset" => style::print_help(CI_PRESET_HELP),
                     "toolchain" | "doctor" => print!("{}", toolchain::HELP),
-                    _ => print!("{HELP}"),
+                    _ => style::print_help(HELP),
                 }
             } else {
-                print!("{HELP}");
+                style::print_help(HELP);
             }
             0
         }
@@ -615,7 +616,7 @@ const BUILD_HELP: &str = "bloodrust build --blood-llvm INPUT.ll -o OUTPUT.o [--d
 
 fn run_build(args: &[String]) -> i32 {
     if matches!(args, [arg] if arg == "--help" || arg == "-h") {
-        print!("{BUILD_HELP}");
+        style::print_help(BUILD_HELP);
         return 0;
     }
     let dry = args.last().is_some_and(|arg| arg == "--dry-run");
@@ -686,7 +687,7 @@ fn run_score(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{SCORE_HELP}");
+                style::print_help(SCORE_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {
@@ -721,7 +722,7 @@ fn run_prompt(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{PROMPT_HELP}");
+                style::print_help(PROMPT_HELP);
                 return 0;
             }
             "--mode" => match reader.value_for(flag, inline) {
@@ -749,7 +750,7 @@ fn run_init(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{INIT_HELP}");
+                style::print_help(INIT_HELP);
                 return 0;
             }
             "--dir" => match reader.value_for(flag, inline) {
@@ -777,7 +778,7 @@ fn run_gate(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{GATE_HELP}");
+                style::print_help(GATE_HELP);
                 return 0;
             }
             "--dir" | "--path" => match reader.value_for(flag, inline) {
@@ -803,7 +804,7 @@ fn run_card(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{CARD_HELP}");
+                style::print_help(CARD_HELP);
                 return 0;
             }
             "--before" => match reader.value_for(flag, inline) {
@@ -840,7 +841,7 @@ fn run_bench(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{BENCH_HELP}");
+                style::print_help(BENCH_HELP);
                 return 0;
             }
             "--config" => match reader.value_for(flag, inline) {
@@ -877,7 +878,7 @@ fn run_audit(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{AUDIT_HELP}");
+                style::print_help(AUDIT_HELP);
                 return 0;
             }
             "--dir" => match reader.value_for(flag, inline) {
@@ -899,7 +900,7 @@ fn run_slim(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{SLIM_HELP}");
+                style::print_help(SLIM_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {
@@ -935,7 +936,7 @@ fn run_hot_audit(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{HOT_AUDIT_HELP}");
+                style::print_help(HOT_AUDIT_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {
@@ -992,7 +993,7 @@ fn run_cache_audit(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{CACHE_AUDIT_HELP}");
+                style::print_help(CACHE_AUDIT_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {
@@ -1014,7 +1015,7 @@ fn run_pgo(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{PGO_HELP}");
+                style::print_help(PGO_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {
@@ -1060,7 +1061,7 @@ fn run_arena(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{ARENA_HELP}");
+                style::print_help(ARENA_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {
@@ -1115,7 +1116,7 @@ fn run_forge(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{FORGE_HELP}");
+                style::print_help(FORGE_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {
@@ -1161,7 +1162,7 @@ fn run_recheck(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{RECHECK_HELP}");
+                style::print_help(RECHECK_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {
@@ -1207,7 +1208,7 @@ fn run_skill(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{SKILL_HELP}");
+                style::print_help(SKILL_HELP);
                 return 0;
             }
             "--dir" => match reader.value_for(flag, inline) {
@@ -1229,7 +1230,7 @@ fn run_worktree(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{WORKTREE_HELP}");
+                style::print_help(WORKTREE_HELP);
                 return 0;
             }
             "init" | "setup" if opts.action == worktree::WorktreeAction::Status && !opts.saw_action => {
@@ -1290,7 +1291,7 @@ fn run_cache(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{CACHE_HELP}");
+                style::print_help(CACHE_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {
@@ -1323,7 +1324,7 @@ fn run_ci_preset(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{CI_PRESET_HELP}");
+                style::print_help(CI_PRESET_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {
@@ -1372,7 +1373,7 @@ fn run_perf(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{PERF_HELP}");
+                style::print_help(PERF_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {
@@ -1419,7 +1420,7 @@ fn run_roundtrip(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{ROUNDTRIP_HELP}");
+                style::print_help(ROUNDTRIP_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {
@@ -1455,7 +1456,7 @@ fn run_autotune(args: &[String]) -> i32 {
         let (flag, inline) = split_flag(arg);
         match flag {
             "-h" | "--help" => {
-                print!("{AUTOTUNE_HELP}");
+                style::print_help(AUTOTUNE_HELP);
                 return 0;
             }
             "--path" | "--dir" => match reader.value_for(flag, inline) {

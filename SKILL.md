@@ -82,3 +82,7 @@ Tiers: Baseline 0-39, Iron 40-69, Crimson 70-89, Overlord 90-100.
 
 1. `cargo bloodrust roundtrip --crate NAME --bin NAME --json`
 2. Follow the four printed steps: honest baseline, clean-room Blood port with bit-for-bit oracle, Rust backport of winning layouts, keep Blood C FFI only if it still beats the improved Rust.
+
+## House style
+
+Every bloodrust surface (CLIs, site, posters, issue cards, receipts, videos) follows the Blood Hex house style in [docs/STYLE.md](https://github.com/bloodrustdev/bloodrust/blob/main/docs/STYLE.md). Read it before changing any user-facing output or visual.

@@ -872,6 +872,63 @@ pub fn to_json(card: &Scorecard) -> Json {
     ])
 }
 
+/// Blood Hex rendering of the scorecard for colour terminals (docs/STYLE.md).
+fn render_styled(card: &Scorecard) -> String {
+    use crate::style as st;
+    let mut out = String::new();
+    let target = fs::canonicalize(&card.path)
+        .ok()
+        .as_deref()
+        .and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| String::from("workspace"));
+    out.push_str(&st::header("score", Some(&target)));
+    out.push('\n');
+    let score = card.score();
+    out.push_str(&format!(
+        "  {}  {}\n",
+        st::crimson_bold(&format!("{score}/100")),
+        st::grey(&format!("// TIER {}", card.tier().to_uppercase()))
+    ));
+    out.push_str(&format!("  {}\n", st::bar(f64::from(score) / 100.0, 40)));
+    for cr in &card.criteria {
+        out.push('\n');
+        out.push_str(&format!(
+            "{}  {}\n",
+            st::white_bold(&cr.title.to_uppercase()),
+            st::grey(&format!("[{:>2}/{:<2}]", cr.earned(), cr.weight))
+        ));
+        for c in &cr.checks {
+            if c.passed {
+                out.push_str(&format!(
+                    "  {} {:<32} {}\n",
+                    st::badge("pass"),
+                    c.id,
+                    st::grey(&c.evidence)
+                ));
+            } else {
+                out.push_str(&format!(
+                    "  {} {:<32} {}\n",
+                    st::crimson_bold(" FAIL "),
+                    c.id,
+                    c.evidence
+                ));
+                out.push_str(&format!("         {} {}\n", st::crimson("fix:"), c.fix_command));
+            }
+        }
+    }
+    out.push('\n');
+    out.push_str(&format!(
+        "{}\n",
+        st::grey("TIERS: BASELINE 0-39 // IRON 40-69 // CRIMSON 70-89 // OVERLORD 90-100")
+    ));
+    out.push_str(&format!(
+        "{}\n",
+        st::grey("MACHINE-READABLE: cargo bloodrust score --json")
+    ));
+    out
+}
+
 fn render_text(card: &Scorecard) -> String {
     let mut out = String::new();
     out.push_str(&format!(
@@ -956,6 +1013,8 @@ pub fn run_score(opts: &ScoreOptions) -> i32 {
     }
     if opts.json {
         print!("{}", to_json(&card).to_pretty());
+    } else if crate::style::enabled() {
+        print!("{}", render_styled(&card));
     } else {
         print!("{}", render_text(&card));
     }

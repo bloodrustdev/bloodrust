@@ -233,6 +233,76 @@ fn parity_label(parity: Option<bool>) -> &'static str {
 }
 
 fn render_terminal(card: &CardData, plain: bool) -> String {
+    if !plain && crate::style::enabled() {
+        return render_styled(card);
+    }
+    render_plain(card)
+}
+
+/// Blood Hex rendering of the speedup receipt for colour terminals (docs/STYLE.md).
+fn render_styled(card: &CardData) -> String {
+    use crate::style as st;
+    let mut out = String::new();
+    out.push_str(&st::header("card", Some("speedup receipt")));
+    out.push('\n');
+    out.push_str(&format!(
+        "  {}  {:>10.3} ms   {}\n",
+        st::grey("BEFORE"),
+        card.before.wall_ms,
+        st::grey(&card.before.label)
+    ));
+    out.push_str(&format!(
+        "  {}  {:>10.3} ms   {}\n",
+        st::grey("AFTER "),
+        card.after.wall_ms,
+        st::grey(&card.after.label)
+    ));
+    let base = card.before.wall_ms.max(card.after.wall_ms);
+    if base > 0.0 {
+        out.push_str(&format!(
+            "  {}  {}  {}\n",
+            st::grey("BEFORE"),
+            st::bar(card.before.wall_ms / base, 32),
+            st::grey(&format!("{:.3} ms", card.before.wall_ms))
+        ));
+        out.push_str(&format!(
+            "  {}  {}  {}\n",
+            st::grey("AFTER "),
+            st::bar(card.after.wall_ms / base, 32),
+            st::grey(&format!("{:.3} ms", card.after.wall_ms))
+        ));
+    }
+    out.push('\n');
+    out.push_str(&format!(
+        "  {}  {}\n",
+        st::crimson_bold(&format!("{:.2}x", card.speedup)),
+        st::grey("FASTER // WALL MEDIAN")
+    ));
+    out.push('\n');
+    let parity = match card.after.parity {
+        Some(true) => st::badge("match"),
+        Some(false) => st::crimson_bold(" FAIL "),
+        None => st::grey(" N/A "),
+    };
+    out.push_str(&format!(
+        "  {} {}   {}\n",
+        st::grey("PARITY"),
+        parity,
+        st::grey(&format!(
+            "PARITY {} // HARDWARE {}",
+            parity_label(card.after.parity).to_uppercase(),
+            card.after.hardware.to_uppercase()
+        ))
+    ));
+    out.push_str(&format!(
+        "  {}\n",
+        st::grey(&format!("REPRODUCE: {}", card.after.reproduce))
+    ));
+    out
+}
+
+fn render_plain(card: &CardData) -> String {
+    let plain = true;
     let crimson = if plain { "" } else { "\x1b[38;2;220;20;60m" };
     let reset = if plain { "" } else { "\x1b[0m" };
     let bold = if plain { "" } else { "\x1b[1m" };
