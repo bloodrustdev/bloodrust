@@ -2096,3 +2096,73 @@ mod toolchain_selection {
         assert_code(&run(&project, &["toolchain", "--bogus"], &[]), 2);
     }
 }
+
+// Regression: stock nightly Cranelift does not unwind (Drop is skipped on panic and
+// catch_unwind aborts), so the Cranelift presets must stay opt-in.
+#[test]
+fn cranelift_presets_are_opt_in_with_unwind_warning() {
+    let project = Project::new("cranelift-opt-in");
+    project
+        .write("Cargo.toml", MANIFEST)
+        .write("src/lib.rs", "pub fn answer() -> u32 { 42 }\n");
+
+    let default_init = project.run(&["init"]);
+    assert_code(&default_init, 0);
+    let config = project.read(".cargo/config.toml");
+    assert!(
+        !config.contains("clif = "),
+        "init must not add the clif alias by default: {config}"
+    );
+    assert!(!config.contains("cranelift"), "{config}");
+    assert!(
+        !String::from_utf8_lossy(&default_init.stderr).contains("does not unwind"),
+        "no Cranelift warning when Cranelift is off"
+    );
+
+    let opt_in = project.run(&["init", "--force", "--cranelift"]);
+    assert_code(&opt_in, 0);
+    let config = project.read(".cargo/config.toml");
+    assert!(config.contains("clif = "), "{config}");
+    assert!(
+        config.contains("WARNING: stock nightly Cranelift does not unwind"),
+        "{config}"
+    );
+    let err = String::from_utf8_lossy(&opt_in.stderr);
+    assert!(err.contains("does not unwind") && err.contains("catch_unwind"), "{err}");
+
+    let slim_default = project.run(&["slim", "--json"]);
+    let body = stdout(&slim_default);
+    assert!(!body.contains("\"dev_loop_preset\":\"cranelift-dev\""), "{body}");
+    assert!(body.contains(r#""dev_loop_command":"cargo build""#), "{body}");
+    assert!(body.contains("Cranelift is opt-in only"), "{body}");
+
+    let slim_opt_in = project.run(&["slim", "--apply", "--cranelift-dev"]);
+    assert_code(&slim_opt_in, 0);
+    let err = String::from_utf8_lossy(&slim_opt_in.stderr);
+    assert!(err.contains("does not unwind") && err.contains("catch_unwind"), "{err}");
+    let script = project.read(".cargo/bloodrust-dev.sh");
+    assert!(script.contains("-Zcodegen-backend=cranelift"), "{script}");
+    assert!(
+        script.contains("WARNING: stock nightly Cranelift does not unwind"),
+        "{script}"
+    );
+    let config = project.read(".cargo/config.toml");
+    assert!(
+        config.contains("WARNING: stock nightly Cranelift does not unwind"),
+        "{config}"
+    );
+}
+
+#[test]
+fn new_does_not_add_cranelift_alias_by_default() {
+    let root = Project::new("new-no-cranelift");
+    let out = Command::new(env!("CARGO_BIN_EXE_cargo-bloodrust"))
+        .args(["new", "fresh", "--bin", "--no-git"])
+        .current_dir(&root.0)
+        .output()
+        .expect("spawn cargo-bloodrust");
+    assert_code(&out, 0);
+    let config = fs::read_to_string(root.0.join("fresh/.cargo/config.toml")).expect("config");
+    assert!(!config.contains("clif = "), "{config}");
+    assert!(!stdout(&out).contains("cargo +nightly clif"), "{}", stdout(&out));
+}

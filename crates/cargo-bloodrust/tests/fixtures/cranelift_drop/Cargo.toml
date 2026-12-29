@@ -1,0 +1,11 @@
+[package]
+name = "clif-drop-repro"
+version = "0.1.0"
+edition = "2021"
+
+[profile.dev]
+panic = "unwind"
+
+[[bin]]
+name = "clif-drop-repro"
+path = "src/main.rs"

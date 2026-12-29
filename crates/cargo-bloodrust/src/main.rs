@@ -104,8 +104,8 @@ Options:
     --dry-run        Print exact file diffs without writing
     --force          Overwrite existing generated files
     --json           Compact JSON summary for coding agents (includes next commands)
-    --cranelift      Force Cranelift dev backend snippets
-    --no-cranelift   Skip Cranelift even when nightly supports it
+    --cranelift      Opt in to the Cranelift clif alias (off by default: Cranelift does not unwind)
+    --no-cranelift   Skip the Cranelift clif alias (the default)
     --minimal-debug  Set [profile.dev] debug = 0 instead of \"line-tables-only\"
     --wasm           Add the size-first wasm32-unknown-unknown target snippet
     --write-profiles Append [profile.release], [profile.bloodrust],
@@ -198,7 +198,7 @@ Options:
     --dry-run        Preview --apply changes without writing anything
     --measure        Measure the 4-row CI-cost receipt plus stripped binary size
                      (with --apply, measures before and after and prints deltas)
-    --cranelift-dev  Emit the fallback-safe Cranelift dev helper preset
+    --cranelift-dev  Opt in to the Cranelift dev helper preset (Cranelift does not unwind)
     --preset NAME    Dev loop preset: cranelift-dev or dev-fast
     --size           Honest size settings: strip, LTO, codegen-units=1, unwind, PIE
 ";
