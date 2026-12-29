@@ -27,46 +27,5 @@
         }
       ]
     }
-  ],
-  "routes": [
-    {
-      "src": "/",
-      "has": [
-        {
-          "type": "header",
-          "key": "user-agent",
-          "value": {
-            "re": ".*(Android|iPhone|iPod|Mobile).*"
-          }
-        }
-      ],
-      "dest": "/mobile.html",
-      "headers": {
-        "Vary": "User-Agent"
-      }
-    },
-    {
-      "src": "/",
-      "dest": "/index.html",
-      "headers": {
-        "Vary": "User-Agent"
-      }
-    },
-    {
-      "src": "/llms.txt",
-      "headers": {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Access-Control-Allow-Origin": "*",
-        "Cache-Control": "public, max-age=300"
-      },
-      "continue": true
-    },
-    {
-      "src": "/assets/(.*)",
-      "headers": {
-        "Cache-Control": "public, max-age=86400"
-      },
-      "continue": true
-    }
   ]
 }
