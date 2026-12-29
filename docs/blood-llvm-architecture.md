@@ -38,9 +38,8 @@ Single-pass here means one machine-code emission walk after analysis, with
 branch displacements patched once offsets are known.
 
 On x86-64, RAX holds the current result, RCX the second operand and RDX the
-high half for division. A validated single-use chain of i64 operations on
-one argument and constants stays in RAX through return. Signed immediates
-avoid extra loads when they fit. Other expressions use the frame slots.
+high half for division. Values live across instructions are spilled to frame
+slots, including in single-block arithmetic chains.
 
 `elf64.blood` packages x86-64 code, data, symbols and relocations directly.
 The separate [ARM64 backend](../backends/blood-llvm-arm64/src/) has its own
@@ -62,8 +61,33 @@ link each object to the same driver, require successful execution and
 compare stdout and exit status. M3 passed 7/7 C and 6/6 Rust kernels
 (100% parity on these fixtures).
 
-Historical speedups over `llc-18 -O0` were **5.98x** at M1, **8.61x** at M2
-and **12.19x** at M3. The M3 median was **5.884 ms** versus **71.738 ms**
-for 500 functions and 10,500 instructions. The M2 script times five runs
-of each compiler on synthetic arithmetic chains. These numbers measure
-IR-to-object latency and vary with the host and load.
+### Clang -O0 benchmark
+
+M2 compiles the [500-function C fixture](../backends/blood-llvm/fixtures/bench_clang_o0_500.c)
+with Clang 18.1.8 using `-O0 -Xclang -disable-O0-optnone -S -emit-llvm`.
+The module has 18,200 instructions across repeated examples of array loops,
+hashing, switches, struct access and mixed-width arithmetic. The driver
+compares all 500 functions on inputs 0 through 10. This prototype accepts
+only a subset of textual LLVM IR. Full modules from the tested bloodrust
+crates, SQLite and Wuffs were rejected with exit code 2.
+
+Measured end-to-end speedup over `llc-18 -O0 -filetype=obj` was **5.49x**
+on this fixture. Load averages at the start were 15.64, 11.53 and 7.13
+over 1, 5 and 15 minutes respectively.
+
+| Input | llc-18 | blood-llvm | llc / blood-llvm |
+| --- | ---: | ---: | ---: |
+| Clang -O0, 500 functions | 88.184 ms | 16.050 ms | 5.49x |
+| Empty module startup | 11.484 ms | 3.641 ms | 3.15x |
+
+Each time is the median of 20 warm-cache runs on pepe-thinkpad (Intel Core
+i9-13980HX) with Blood v0.0.22 and LLVM 18.1.8. M2 holds the benchmark lock
+and alternates compiler order. Wall time includes process startup, reading
+the same IR and writing an object file. It excludes Clang IR generation,
+linking and execution. The empty module measures startup and minimal object
+emission. No baseline is subtracted from the headline.
+
+Stack-slot spills increase code size. On this fixture, `size -A` reports
+378,500 bytes of `.text` for blood-llvm versus 52,789 for llc (7.17x).
+GNU `size` reports 378,516 versus 76,023 bytes (4.98x) in its broader
+`text` column, which includes read-only data and unwind tables.
