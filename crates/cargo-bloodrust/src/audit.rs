@@ -943,15 +943,31 @@ pub fn run(opts: &AuditOptions) -> i32 {
     if opts.json {
         print!("{}", report.to_json().to_pretty());
     } else {
-        println!("bloodrust audit: {}", dir.display());
-        println!("  files scanned: {}", report.files_scanned);
-        println!("  errors: {}, warnings: {}", report.errors(), report.warnings());
+        let mut receipt_out = crate::style::Receipt::new("audit", "receipt");
+        receipt_out.hero(
+            &format!("{}", report.errors()),
+            &format!(
+                "ERRORS // {} WARNINGS // FILES SCANNED: {}",
+                report.warnings(),
+                report.files_scanned
+            ),
+            report.passed(),
+        );
+        receipt_line!(receipt_out, "bloodrust audit: {}", dir.display());
+        receipt_line!(receipt_out, "  files scanned: {}", report.files_scanned);
+        receipt_line!(
+            receipt_out,
+            "  errors: {}, warnings: {}",
+            report.errors(),
+            report.warnings()
+        );
         for issue in &report.issues {
             let location = match issue.line {
                 Some(line) => format!("{}:{}", issue.file, line),
                 None => issue.file.clone(),
             };
-            println!(
+            receipt_line!(
+                receipt_out,
                 "  {}[{}] {}: {}",
                 issue.severity.as_str(),
                 issue.category,
@@ -959,15 +975,17 @@ pub fn run(opts: &AuditOptions) -> i32 {
                 issue.message
             );
             if !issue.suggestion.is_empty() {
-                println!("    hint: {}", issue.suggestion);
+                receipt_line!(receipt_out, "    hint: {}", issue.suggestion);
             }
         }
-        println!(
+        receipt_line!(
+            receipt_out,
             "  result: {} ({} errors, {} warnings)",
             if report.passed() { "PASS" } else { "FAIL" },
             report.errors(),
             report.warnings()
         );
+        receipt_out.finish();
     }
 
     if opts.strict && !report.passed() {

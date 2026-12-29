@@ -994,14 +994,19 @@ pub fn run(opts: &PerfOptions) -> i32 {
         ]);
         println!("{}", json.to_compact());
     } else {
-        println!("bloodrust perf receipt");
-        println!("command: {command}");
+        let mut receipt_out = crate::style::Receipt::new("perf", "receipt");
+        if let Some(med) = wall_median {
+            receipt_out.hero(&format!("{med:.3} ms"), "MEDIAN // WALL TIME", passed);
+        }
+        receipt_line!(receipt_out, "bloodrust perf receipt");
+        receipt_line!(receipt_out, "command: {command}");
         match binary_bytes {
-            Some(bytes) => println!("binary size: {bytes} bytes ({})", human_bytes(bytes)),
-            None => println!("binary size: unavailable"),
+            Some(bytes) => receipt_line!(receipt_out, "binary size: {bytes} bytes ({})", human_bytes(bytes)),
+            None => receipt_line!(receipt_out, "binary size: unavailable"),
         }
         if honesty.inspected {
-            println!(
+            receipt_line!(
+                receipt_out,
                 "honesty: pie={} unwind={} panic_unwind={} c_abi={} ok={}",
                 honesty.pie.unwrap_or(false),
                 honesty.unwind_tables.unwrap_or(false),
@@ -1010,52 +1015,54 @@ pub fn run(opts: &PerfOptions) -> i32 {
                 honesty.ok
             );
             for note in &honesty.notes {
-                println!("  {note}");
+                receipt_line!(receipt_out, "  {note}");
             }
         } else {
-            println!("honesty: skipped ({})", honesty.notes.join("; "));
+            receipt_line!(receipt_out, "honesty: skipped ({})", honesty.notes.join("; "));
         }
         match peak_rss {
-            Some(bytes) => println!("peak RAM: {bytes} bytes ({})", human_bytes(bytes)),
-            None => println!("peak RAM: unavailable"),
+            Some(bytes) => receipt_line!(receipt_out, "peak RAM: {bytes} bytes ({})", human_bytes(bytes)),
+            None => receipt_line!(receipt_out, "peak RAM: unavailable"),
         }
         match (wall_median, wall_p95) {
             (Some(median_ms), Some(p95_ms)) => {
-                println!(
+                receipt_line!(
+                    receipt_out,
                     "speed: median {median_ms:.3} ms  p95 {p95_ms:.3} ms  ({} runs)",
                     opts.runs
                 );
             }
-            _ => println!("speed: unavailable"),
+            _ => receipt_line!(receipt_out, "speed: unavailable"),
         }
         if counters_available {
-            println!("perf counters:");
+            receipt_line!(receipt_out, "perf counters:");
             for (name, value) in counters {
-                println!("  {name}: {value}");
+                receipt_line!(receipt_out, "  {name}: {value}");
             }
             if let Some(ipc) = metrics.ipc {
-                println!("IPC: {ipc:.3}");
+                receipt_line!(receipt_out, "IPC: {ipc:.3}");
             }
             if let Some(rate) = metrics.l1d_miss_rate {
-                println!("L1d miss/instr: {rate:.3}");
+                receipt_line!(receipt_out, "L1d miss/instr: {rate:.3}");
             }
             if let Some(rate) = metrics.llc_miss_rate {
-                println!("LLC miss rate: {rate:.3}");
+                receipt_line!(receipt_out, "LLC miss rate: {rate:.3}");
             }
             if let Some(rate) = metrics.branch_mispredict_rate {
-                println!("branch mispredict rate: {rate:.3}");
+                receipt_line!(receipt_out, "branch mispredict rate: {rate:.3}");
             }
             if let Some(rate) = metrics.context_switches_per_ms {
-                println!("context switches/ms: {rate:.3}");
+                receipt_line!(receipt_out, "context switches/ms: {rate:.3}");
             }
         } else {
-            println!("perf counters: {counter_reason}");
+            receipt_line!(receipt_out, "perf counters: {counter_reason}");
         }
-        println!("{}", diagnosis.summary);
+        receipt_line!(receipt_out, "{}", diagnosis.summary);
         for hint in &diagnosis.hints {
-            println!("hint: {hint}");
+            receipt_line!(receipt_out, "hint: {hint}");
         }
-        println!("verdict: {}", if passed { "pass" } else { "fail" });
+        receipt_line!(receipt_out, "verdict: {}", if passed { "pass" } else { "fail" });
+        receipt_out.finish();
     }
 
     if passed {

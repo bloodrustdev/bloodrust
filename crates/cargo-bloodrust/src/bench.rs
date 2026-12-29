@@ -1069,68 +1069,89 @@ pub fn run(opts: &BenchOptions) -> i32 {
         return 1;
     }
 
-    println!("bloodrust bench");
-    println!("  config: {}", cfg.path.display());
-    println!("  rustc: {}", rustc_version());
+    let mut receipt_out = crate::style::Receipt::new("bench", "receipt");
+    if let Some(med) = bench.as_ref().and_then(|b| b.median_ms) {
+        receipt_out.hero(&format!("{med:.3} ms"), "MEDIAN // WALL TIME", passed);
+    }
+    receipt_line!(receipt_out, "bloodrust bench");
+    receipt_line!(receipt_out, "  config: {}", cfg.path.display());
+    receipt_line!(receipt_out, "  rustc: {}", rustc_version());
     match &build {
-        Some(b) => println!("  build: {:.3} s ({})", b.secs, if b.passed { "ok" } else { "failed" }),
-        None => println!("  build: not configured"),
+        Some(b) => receipt_line!(
+            receipt_out,
+            "  build: {:.3} s ({})",
+            b.secs,
+            if b.passed { "ok" } else { "failed" }
+        ),
+        None => receipt_line!(receipt_out, "  build: not configured"),
     }
     if let Some(art) = &binary {
-        println!("  binary: {}", format_artifact(art));
+        receipt_line!(receipt_out, "  binary: {}", format_artifact(art));
     }
     if let Some(art) = &wasm {
-        println!("  wasm: {}", format_artifact(art));
+        receipt_line!(receipt_out, "  wasm: {}", format_artifact(art));
     }
     match &bench {
         Some(b) => match (b.min_ms, b.median_ms, b.p95_ms) {
-            (Some(min), Some(med), Some(p95)) => println!(
+            (Some(min), Some(med), Some(p95)) => receipt_line!(
+                receipt_out,
                 "  bench: min {min:.3} ms, median {med:.3} ms, p95 {p95:.3} ms ({} runs, {} failed)",
-                b.runs, b.failed_runs
+                b.runs,
+                b.failed_runs
             ),
-            _ => println!("  bench: no successful runs ({} failed)", b.failed_runs),
+            _ => receipt_line!(receipt_out, "  bench: no successful runs ({} failed)", b.failed_runs),
         },
-        None => println!("  bench: not configured"),
+        None => receipt_line!(receipt_out, "  bench: not configured"),
     }
     match &oracle {
-        Some(o) => println!("  oracle: {} ({:.3} s)", if o.passed { "pass" } else { "fail" }, o.secs),
-        None => println!("  oracle: not configured"),
+        Some(o) => receipt_line!(
+            receipt_out,
+            "  oracle: {} ({:.3} s)",
+            if o.passed { "pass" } else { "fail" },
+            o.secs
+        ),
+        None => receipt_line!(receipt_out, "  oracle: not configured"),
     }
     if let Some(vs) = &vs_blood {
-        println!();
+        receipt_line!(receipt_out);
         for line in vs.markdown().trim_end().lines() {
-            println!("  {line}");
+            receipt_line!(receipt_out, "  {line}");
         }
-        println!();
+        receipt_line!(receipt_out);
     }
     if let Some(ci) = &ci_cost {
-        println!("  ci cost:");
-        println!(
+        receipt_line!(receipt_out, "  ci cost:");
+        receipt_line!(
+            receipt_out,
             "    target/ disk MB:              {}",
             Measure::Mb(ci.target_mb.unwrap_or(0.0)).actual_label()
         );
-        println!(
+        receipt_line!(
+            receipt_out,
             "    cold release build:           {}",
             ci.cold_release
                 .secs
                 .map_or_else(|| String::from("n/a"), |v| format!("{v:.3} s"))
         );
-        println!(
+        receipt_line!(
+            receipt_out,
             "    dev rebuild (1-line edit):    {}",
             ci.dev_rebuild
                 .secs
                 .map_or_else(|| String::from("n/a"), |v| format!("{v:.3} s"))
         );
-        println!(
+        receipt_line!(
+            receipt_out,
             "    release rebuild (1-line edit): {}",
             ci.release_rebuild
                 .secs
                 .map_or_else(|| String::from("n/a"), |v| format!("{v:.3} s"))
         );
     }
-    println!("  checks:");
+    receipt_line!(receipt_out, "  checks:");
     for check in &checks {
-        println!(
+        receipt_line!(
+            receipt_out,
             "    {:<4}  {:<18} actual={} budget={} {}",
             check.status.label(),
             check.name,
@@ -1139,9 +1160,10 @@ pub fn run(opts: &BenchOptions) -> i32 {
             first_line(&check.message)
         );
     }
-    println!("  proof json: {}", json_path.display());
-    println!("  proof card: {}", md_path.display());
-    println!("  result: {}", if passed { "PASS" } else { "FAIL" });
+    receipt_line!(receipt_out, "  proof json: {}", json_path.display());
+    receipt_line!(receipt_out, "  proof card: {}", md_path.display());
+    receipt_line!(receipt_out, "  result: {}", if passed { "PASS" } else { "FAIL" });
+    receipt_out.finish();
 
     if passed {
         0

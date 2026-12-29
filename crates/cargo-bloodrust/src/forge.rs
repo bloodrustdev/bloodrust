@@ -706,12 +706,21 @@ fn plan_to_json(plan: &Plan) -> Json {
 }
 
 fn print_plan(plan: &Plan) {
-    println!("forge plan (dry-run)");
-    println!("root: {}", plan.root_string());
-    println!("workload: {}", plan.target.workload_description(&plan.workload));
-    println!("runs: {}", plan.runs);
-    println!("toolchain: {}", plan.toolchain.as_deref().unwrap_or("default"));
-    println!("tools:");
+    let mut receipt_out = crate::style::Receipt::new("forge", "dry run");
+    receipt_line!(receipt_out, "forge plan (dry-run)");
+    receipt_line!(receipt_out, "root: {}", plan.root_string());
+    receipt_line!(
+        receipt_out,
+        "workload: {}",
+        plan.target.workload_description(&plan.workload)
+    );
+    receipt_line!(receipt_out, "runs: {}", plan.runs);
+    receipt_line!(
+        receipt_out,
+        "toolchain: {}",
+        plan.toolchain.as_deref().unwrap_or("default")
+    );
+    receipt_line!(receipt_out, "tools:");
     for lookup in [
         &plan.tools.profdata,
         &plan.tools.bolt,
@@ -719,14 +728,20 @@ fn print_plan(plan: &Plan) {
         &plan.tools.perf2bolt,
     ] {
         match &lookup.path {
-            Some(path) => println!("  {}: {}", lookup.name, path.display()),
-            None => println!("  {}: missing (searched: {})", lookup.name, lookup.searched_summary()),
+            Some(path) => receipt_line!(receipt_out, "  {}: {}", lookup.name, path.display()),
+            None => receipt_line!(
+                receipt_out,
+                "  {}: missing (searched: {})",
+                lookup.name,
+                lookup.searched_summary()
+            ),
         }
     }
-    println!("steps:");
+    receipt_line!(receipt_out, "steps:");
     for (index, (stage, command)) in plan.steps().iter().enumerate() {
-        println!("  {}. {}: {}", index + 1, stage, command);
+        receipt_line!(receipt_out, "  {}. {}: {}", index + 1, stage, command);
     }
+    receipt_out.finish();
 }
 
 fn run_pipeline(plan: &Plan) -> Result<RunOutput, String> {
@@ -804,28 +819,57 @@ fn run_pipeline(plan: &Plan) -> Result<RunOutput, String> {
 fn print_receipt(plan: &Plan, output: &RunOutput) {
     let pgo_speedup = speedup(output.baseline.median_ms, output.pgo.median_ms);
     let bolt_speedup = speedup(output.baseline.median_ms, output.pgo_bolt.median_ms);
-    println!("forge receipt");
-    println!(
+    let mut receipt_out = crate::style::Receipt::new("forge", "receipt");
+    if crate::style::enabled() {
+        let mut best = None;
+        for (name, ratio) in [("PGO", pgo_speedup), ("PGO+BOLT", bolt_speedup)] {
+            if let Some(r) = ratio {
+                if best.map_or(true, |(_, b): (&str, f64)| r > b) {
+                    best = Some((name, r));
+                }
+            }
+        }
+        if let Some((name, r)) = best {
+            receipt_out.hero(
+                &format!("{r:.3}x"),
+                &format!("{name} // VS BASELINE // WALL MEDIAN"),
+                r > 1.0,
+            );
+        }
+        receipt_out.bars(&[
+            ("BASELINE", output.baseline.median_ms, "ms"),
+            ("PGO", output.pgo.median_ms, "ms"),
+            ("PGO+BOLT", output.pgo_bolt.median_ms, "ms"),
+        ]);
+    }
+    receipt_line!(receipt_out, "forge receipt");
+    receipt_line!(
+        receipt_out,
         "host: {}-{}  {}  toolchain={}",
         std::env::consts::OS,
         std::env::consts::ARCH,
         rustc_version_for(plan.toolchain.as_deref()),
         plan.toolchain.as_deref().unwrap_or("default")
     );
-    println!(
+    receipt_line!(
+        receipt_out,
         "workload: {} (median of {} runs)",
         plan.target.workload_description(&plan.workload),
         plan.runs
     );
-    println!("profraw files: {}", output.profraw_count);
-    println!(
+    receipt_line!(receipt_out, "profraw files: {}", output.profraw_count);
+    receipt_line!(
+        receipt_out,
         "{:<12} {:>12} {:>10} {:>14}",
-        "stage", "median ms", "speedup", "binary bytes"
+        "stage",
+        "median ms",
+        "speedup",
+        "binary bytes"
     );
-    println!("{}", stage_row("baseline", &output.baseline, None));
-    println!("{}", stage_row("pgo", &output.pgo, pgo_speedup));
-    println!("{}", stage_row("pgo+bolt", &output.pgo_bolt, bolt_speedup));
-    println!("bolt_status: {}", output.bolt_status);
+    receipt_line!(receipt_out, "{}", stage_row("baseline", &output.baseline, None));
+    receipt_line!(receipt_out, "{}", stage_row("pgo", &output.pgo, pgo_speedup));
+    receipt_line!(receipt_out, "{}", stage_row("pgo+bolt", &output.pgo_bolt, bolt_speedup));
+    receipt_line!(receipt_out, "bolt_status: {}", output.bolt_status);
     for lookup in [
         &plan.tools.profdata,
         &plan.tools.bolt,
@@ -833,10 +877,12 @@ fn print_receipt(plan: &Plan, output: &RunOutput) {
         &plan.tools.perf2bolt,
     ] {
         match &lookup.path {
-            Some(path) => println!("tool {}: {}", lookup.name, path.display()),
-            None => println!("tool {}: missing", lookup.name),
+            Some(path) => receipt_line!(receipt_out, "tool {}: {}", lookup.name, path.display()),
+            None => receipt_line!(receipt_out, "tool {}: missing", lookup.name),
         }
     }
+    receipt_out.done("forge pipeline completed");
+    receipt_out.finish();
 }
 
 pub fn run(opts: &ForgeOptions) -> i32 {
