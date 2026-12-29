@@ -216,7 +216,7 @@ do not run it on untrusted code with secrets (for example `pull_request_target`)
 [Blood](https://blood-lang.org) into a Rust binary: one batched `extern "C"`
 call over borrowed buffers, and a `build.rs` helper that runs
 `blood build --emit staticlib`. The default build does not need Blood.
-The `blood-kernels` feature needs Blood v0.0.22 (tested on Linux x86-64 only).
+The `blood-kernels` feature needs Blood v0.0.26 (tested on Linux x86-64 only).
 
 ```sh
 cargo run --release -p evm-log-hybrid                            # Rust only

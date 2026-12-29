@@ -178,7 +178,7 @@ loop is reported like a deep clone. JSON output uses schema `bloodrust-audit/v1`
 | `build::StaticKernel` | From `build.rs`: `blood build . --release --emit staticlib`, then link directives |
 
 `StaticKernel` finds the compiler through `BLOOD`, `PATH`, then the newest
-directory in `~/.blood/toolchains/`. It was verified with Blood v0.0.22 on
+directory in `~/.blood/toolchains/`. It was verified with Blood v0.0.26 on
 Linux x86-64 only. A Blood package with `@export` must declare the symbols in
 `package.blood` (`ffi: Ffi { symbols: [...] }`). Linking two such archives into
 one binary has not been tried.

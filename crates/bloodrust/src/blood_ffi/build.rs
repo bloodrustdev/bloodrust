@@ -1,6 +1,6 @@
 //! `build.rs` helper: compile a Blood package to a static archive and link it.
 //!
-//! Uses `blood build --release --emit staticlib` (Blood v0.0.22). The package
+//! Uses `blood build --release --emit staticlib` (Blood v0.0.26). The package
 //! is copied into `OUT_DIR` first, so Blood's `.blood/` cache never lands in
 //! the source tree.
 //!
