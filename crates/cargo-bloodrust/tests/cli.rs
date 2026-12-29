@@ -2134,7 +2134,10 @@ fn cranelift_presets_are_opt_in_with_unwind_warning() {
     let body = stdout(&slim_default);
     assert!(!body.contains("\"dev_loop_preset\":\"cranelift-dev\""), "{body}");
     assert!(body.contains(r#""dev_loop_command":"cargo build""#), "{body}");
-    assert!(body.contains("Cranelift is opt-in only"), "{body}");
+    // The cranelift-available finding only appears on hosts with nightly Cranelift.
+    if body.contains(r#""cranelift_available":true"#) {
+        assert!(body.contains("Cranelift is opt-in only"), "{body}");
+    }
 
     let slim_opt_in = project.run(&["slim", "--apply", "--cranelift-dev"]);
     assert_code(&slim_opt_in, 0);
