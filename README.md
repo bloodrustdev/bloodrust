@@ -216,7 +216,7 @@ do not run it on untrusted code with secrets (for example `pull_request_target`)
 [Blood](https://blood-lang.org) into a Rust binary: one batched `extern "C"`
 call over borrowed buffers, and a `build.rs` helper that runs
 `blood build --emit staticlib`. The default build does not need Blood.
-The `blood-kernels` feature needs Blood v0.0.26 (tested on Linux x86-64 only).
+The `blood-kernels` feature was tested with Blood v0.0.26 on Linux x86-64 only.
 
 ```sh
 cargo run --release -p evm-log-hybrid                            # Rust only
@@ -262,8 +262,8 @@ of 101 samples per Blood version. Parity: 0 mismatches.
 | With Blood v0.0.26 | 5.68 | 9.92 |
 
 The Rust kernel does not depend on the Blood version, so the difference between
-its two figures shows the run-to-run noise. With v0.0.26, `bench --vs-blood`
-reported a Blood / Rust time ratio of 1.84.
+its two figures shows the run-to-run noise. The v0.0.26 row above gives a Blood / Rust time ratio of 1.75 (9.92 / 5.68).
+A separate run of `bench --vs-blood` with v0.0.26 reported a ratio of 1.84.
 
 ## Compile-time and `target/` disk hill-climbing
 
