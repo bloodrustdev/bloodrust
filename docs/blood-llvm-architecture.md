@@ -94,37 +94,43 @@ GNU `size` reports 378,516 versus 76,023 bytes (4.98x) in its broader
 
 ### Single-kernel latency
 
-The 7 C kernels from `verify_m2.sh` and the 6 Rust kernels from
-`verify_m3_rust.sh` were re-measured end to end on merged main (`71f3ccd`)
-on pepe-thinkpad (Intel Core i9-13980HX) with Blood v0.0.22 and LLVM 18.1.8.
-Each time is the median of 21 warm, interleaved runs under the benchmark
-lock, alternating compiler order. The run started at 08:43:50 EET and ended
-at 08:43:58 EET. Load averages were 4.92, 3.52 and 3.65 at the start and
-4.76, 3.51 and 3.65 at the end, over 1, 5 and 15 minutes.
+The 7 C kernels from `verify_m2.sh`, the 6 Rust kernels from
+`verify_m3_rust.sh`, an empty module and the 500-function Clang fixture
+were measured end to end on merged main (`e3ea0a13`) on pepe-thinkpad
+(Intel Core i9-13980HX, ext4 filesystem) with Blood v0.0.22 and LLVM
+18.1.8 (`llc-18 -O0 -filetype=obj`). Full process wall time was measured
+under the benchmark lock with interleaved compiler order after 3 warmups
+(21 trials for the empty module, 15 trials for each kernel and the
+500-function fixture). Load averages were 0.45, 1.52 and 2.61 at the
+start and 0.87, 1.47 and 2.53 at the end, over 1, 5 and 15 minutes.
+Every output object was checked for non-empty ELF size, matching defined
+symbol count against `llc-18` and 100% execution parity.
 
 | kernel | llc-18 ms | blood-llvm ms | ratio |
 | --- | ---: | ---: | ---: |
-| empty module | 16.166 | 1.054 | 15.34x |
-| C factorial | 15.708 | 1.164 | 13.49x |
-| C array | 18.936 | 1.177 | 16.09x |
-| C hash | 14.440 | 1.206 | 11.97x |
-| C dispatch | 14.643 | 1.092 | 13.41x |
-| C fields | 16.320 | 1.120 | 14.57x |
-| C chain | 18.477 | 1.183 | 15.62x |
-| C widths | 13.621 | 1.163 | 11.71x |
-| Rust arithmetic | 13.066 | 1.027 | 12.73x |
-| Rust branch | 13.056 | 1.133 | 11.52x |
-| Rust widths | 17.591 | 1.111 | 15.83x |
-| Rust copy | 15.330 | 1.161 | 13.21x |
-| Rust fill | 12.456 | 1.066 | 11.69x |
-| Rust checked | 14.626 | 1.124 | 13.01x |
-| Clang -O0, 500 functions | 112.017 | 16.065 | 6.97x |
+| empty module | 12.668 | 4.490 | 2.82x |
+| C factorial | 18.052 | 4.388 | 4.11x |
+| C array | 18.331 | 4.147 | 4.42x |
+| C hash | 20.448 | 5.324 | 3.84x |
+| C dispatch | 20.007 | 4.995 | 4.00x |
+| C fields | 17.866 | 4.857 | 3.68x |
+| C chain | 22.505 | 5.130 | 4.39x |
+| C widths | 18.749 | 4.428 | 4.23x |
+| Rust arithmetic | 20.481 | 4.970 | 4.12x |
+| Rust branch | 14.803 | 4.439 | 3.33x |
+| Rust widths | 17.445 | 3.929 | 4.44x |
+| Rust copy | 15.267 | 3.847 | 3.97x |
+| Rust fill | 13.920 | 3.208 | 4.34x |
+| Rust checked | 13.946 | 3.362 | 4.15x |
+| Clang -O0, 500 functions | 78.378 | 14.742 | 5.32x |
 
-The single kernels are dominated by process startup: each takes blood-llvm
-about 1.0 to 1.2 ms and llc-18 about 12 to 19 ms, close to the empty module.
-
-In this run the 500-function Clang fixture measured **6.97x** end to end
-(112.017 ms versus 16.065 ms). The blood-llvm time matches the 16.050 ms
-above, but llc-18 took longer than the 88.184 ms above, so the ratio is
-higher. Treat 5.49x as the headline from the earlier run and this as a
-second observation on the same host.
+The single kernels are dominated by process startup and object-file write
+overhead (3.33x to 4.44x on ext4). Blood's `std.sys.Fs.write` writes a
+temporary file, calls `fsync` on the file, renames it into place and calls
+`fsync` on the parent directory, adding about 2.2 to 4.1 ms on ext4 that
+`llc-18` does not pay. On tmpfs (`/tmp`), those `fsync` calls are no-ops,
+so blood-llvm drops to about 1.0 to 1.4 ms on single kernels and 10.825 ms
+on the 500-function fixture (11.56x to 15.44x per kernel, 7.05x on 500
+functions). On ext4, the 500-function fixture measured **5.32x** end to
+end (78.378 ms versus 14.742 ms), consistent with the 5.49x headline
+recorded above.
