@@ -134,3 +134,37 @@ on the 500-function fixture (11.56x to 15.44x per kernel, 7.05x on 500
 functions). On ext4, the 500-function fixture measured **5.32x** end to
 end (78.378 ms versus 14.742 ms), consistent with the 5.49x headline
 recorded above.
+
+### Blood 0.0.25 and 0.0.26
+
+Re-measured on 2026-12-29 on pepe-thinkpad (ext4, LLVM 18.1.8, benchmark
+lock held). The Blood version only affects the two blood-llvm columns, because
+it is the compiler that builds blood-llvm; `llc-18` does not depend on it.
+Times are medians of full process wall time after 3 warmups, with the three
+commands interleaved (21 trials for the empty module and the 500-function
+fixture, 15 for each kernel). Load averages were 4.52, 5.57 and 5.28 at the
+start and 4.48, 5.55 and 5.28 at the end, over 1, 5 and 15 minutes.
+
+| module | llc-18 ms | blood-llvm 0.0.25 ms | blood-llvm 0.0.26 ms | llc/0.0.25 | llc/0.0.26 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| empty module | 10.371 | 3.065 | 3.240 | 3.38x | 3.20x |
+| C factorial | 11.912 | 3.258 | 3.303 | 3.66x | 3.61x |
+| C array | 11.379 | 3.324 | 3.371 | 3.42x | 3.38x |
+| C hash | 11.186 | 3.577 | 3.415 | 3.13x | 3.28x |
+| C dispatch | 12.787 | 3.231 | 3.288 | 3.96x | 3.89x |
+| C fields | 12.213 | 3.226 | 3.229 | 3.79x | 3.78x |
+| C chain | 12.238 | 3.330 | 3.362 | 3.67x | 3.64x |
+| C widths | 11.290 | 3.573 | 3.393 | 3.16x | 3.33x |
+| Rust arithmetic | 12.189 | 3.063 | 3.078 | 3.98x | 3.96x |
+| Rust branch | 10.545 | 3.249 | 3.102 | 3.25x | 3.40x |
+| Rust widths | 11.786 | 2.873 | 2.858 | 4.10x | 4.12x |
+| Rust copy | 10.811 | 3.241 | 3.186 | 3.34x | 3.39x |
+| Rust fill | 11.028 | 2.924 | 3.133 | 3.77x | 3.52x |
+| Rust checked | 11.255 | 3.125 | 3.140 | 3.60x | 3.58x |
+| Clang -O0, 500 functions | 78.368 | 11.816 | 12.085 | 6.63x | 6.48x |
+
+On 0.0.25 and 0.0.26, the M2 and M3 scripts pass at 100% parity (7/7 C
+kernels, 500/500 functions and 6/6 Rust kernels). The two builds emit
+byte-identical objects for the 500-function module, so treat the small timing
+differences between them as noise. The 0.0.22 figures above were taken in a
+different run and are not a controlled comparison with this table.

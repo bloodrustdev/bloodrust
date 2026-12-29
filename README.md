@@ -252,6 +252,19 @@ Haswell or newer, while the Rust release build does neither. Building Rust for
 `x86-64-v3` did not change the picture (5.91 against 9.99). Treat the numbers
 as one example on one machine, not as a language comparison.
 
+Re-measured on 2026-12-29 on the same machine (load average about 4 to 6,
+benchmark lock held, rustc 1.100.0), 100,000 logs, median of 7 alternating runs
+of 101 samples per Blood version. Parity: 0 mismatches.
+
+| Kernel build | Rust ns/log | Blood ns/log |
+| --- | ---: | ---: |
+| With Blood v0.0.25 | 5.45 | 9.81 |
+| With Blood v0.0.26 | 5.68 | 9.92 |
+
+The Rust kernel does not depend on the Blood version, so the difference between
+its two figures shows the run-to-run noise. With v0.0.26, `bench --vs-blood`
+reported a Blood / Rust time ratio of 1.84.
+
 ## Compile-time and `target/` disk hill-climbing
 
 `cargo bloodrust slim` (alias `compile-audit`) diagnoses compile-time and
