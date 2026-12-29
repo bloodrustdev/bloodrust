@@ -116,3 +116,7 @@ cargo bloodrust perf --json      →  bottleneck diagnosis
 Install this skill into the repo or editor:
 
 `cargo bloodrust init-skill` (writes `.claude/skills/bloodrust/SKILL.md` by default).
+
+## House style
+
+Every bloodrust surface (CLIs, site, posters, issue cards, receipts, videos) follows the Blood Hex house style in [docs/STYLE.md](https://github.com/bloodrustdev/bloodrust/blob/main/docs/STYLE.md). Read it before changing any user-facing output or visual.

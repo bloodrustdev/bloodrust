@@ -17,3 +17,7 @@ Start a fresh session in your Rust project. Install the CLI once with
 
 The [general command guide](bloodrust/SKILL.md) is available separately.
 Validate from the checkout with `python3 scripts/check_skills.py` (requires PyYAML).
+
+## House style
+
+Every bloodrust surface (CLIs, site, posters, issue cards, receipts, videos) follows the Blood Hex house style in [docs/STYLE.md](https://github.com/bloodrustdev/bloodrust/blob/main/docs/STYLE.md). Read it before changing any user-facing output or visual.
