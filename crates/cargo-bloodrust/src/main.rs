@@ -30,6 +30,7 @@ mod skill;
 mod slim;
 mod toml;
 mod tool;
+mod toolchain;
 mod util;
 mod vsblood;
 mod worktree;
@@ -72,6 +73,7 @@ COMMANDS:
     score    Score any Rust workspace against the bloodrust criteria (0-100, tier, JSON)
     prompt   Print a ready-to-paste prompt to audit or rewrite a repo in bloodrust
     ci-preset Fast cold CI release profile, config preset and optional benchmark
+    toolchain Show which Rust compiler is used (stock or bloodrustc) and why
 
 OPTIONS:
     -h, --help       Show this help
@@ -514,6 +516,7 @@ Options:
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    toolchain::apply_at_startup(&args);
     let code = dispatch(&args);
     ExitCode::from(code as u8)
 }
@@ -557,6 +560,7 @@ fn dispatch(args: &[String]) -> i32 {
                     "score" => print!("{SCORE_HELP}"),
                     "prompt" => print!("{PROMPT_HELP}"),
                     "ci-preset" => print!("{CI_PRESET_HELP}"),
+                    "toolchain" | "doctor" => print!("{}", toolchain::HELP),
                     _ => print!("{HELP}"),
                 }
             } else {
@@ -598,6 +602,7 @@ fn dispatch(args: &[String]) -> i32 {
         "score" => run_score(rest),
         "prompt" => run_prompt(rest),
         "ci-preset" => run_ci_preset(rest),
+        "toolchain" | "doctor" => toolchain::run(rest),
         other => {
             eprintln!("error: unknown command `{other}`");
             eprintln!("Run `bloodrust --help` for usage.");

@@ -1931,3 +1931,168 @@ fn blood_llvm_forwards_arguments_and_backend_failure() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(out.stderr, b"unsupported\n");
 }
+
+#[cfg(unix)]
+mod toolchain_selection {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn exe(project: &Project, rel: &str, body: &str) -> PathBuf {
+        project.write(rel, body);
+        let path = project.0.join(rel);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// Fake rustc printing a distinctive version.
+    fn fake_rustc(project: &Project, rel: &str, tag: &str) -> PathBuf {
+        exe(project, rel, &format!("#!/bin/sh\necho 'rustc 1.99.0 ({tag})'\n"))
+    }
+
+    /// Fake rustup: answers --version, and `which --toolchain bloodrustc rustc`
+    /// prints `target` when given, otherwise fails like a missing toolchain.
+    fn fake_rustup(project: &Project, target: Option<&Path>) {
+        let which = match target {
+            Some(t) => format!("echo '{}'; exit 0", t.display()),
+            None => String::from("echo 'error: toolchain bloodrustc is not installed' >&2; exit 1"),
+        };
+        exe(
+            project,
+            "bin/rustup",
+            &format!(
+                "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'rustup 1.28.0'; exit 0;;\n  which) [ \"$3\" = bloodrustc ] || exit 1; {which};;\nesac\nexit 1\n"
+            ),
+        );
+    }
+
+    fn run(project: &Project, args: &[&str], envs: &[(&str, &str)]) -> Output {
+        let path = format!(
+            "{}:{}:/usr/bin:/bin",
+            project.0.join("bin").display(),
+            project.0.join("custom").display()
+        );
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-bloodrust"));
+        cmd.args(args)
+            .current_dir(&project.0)
+            .env("PATH", path)
+            .env_remove("BLOODRUST_RUSTC")
+            .env_remove("BLOODRUST_BLOODRUSTC")
+            .env_remove("RUSTC");
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        cmd.output().expect("spawn cargo-bloodrust")
+    }
+
+    fn setup(name: &str, toolchain_installed: bool) -> (Project, PathBuf, PathBuf) {
+        let project = Project::new(name);
+        fs::create_dir_all(project.0.join("bin")).unwrap();
+        let custom = fake_rustc(&project, "custom/my-rustc", "env-custom");
+        let tc = fake_rustc(&project, "tc/bloodrustc-rustc", "bloodrustc-toolchain");
+        fake_rustc(&project, "bin/rustc", "stock");
+        fake_rustup(&project, toolchain_installed.then_some(tc.as_path()));
+        (project, custom, tc)
+    }
+
+    #[cfg(not(feature = "bloodrustc"))]
+    #[cfg(not(feature = "bloodrustc"))]
+    #[cfg(not(feature = "bloodrustc"))]
+    #[test]
+    fn off_by_default_uses_stock_even_with_bloodrustc_installed() {
+        let (project, _custom, tc) = setup("tc-default-off", true);
+        let out = run(&project, &["toolchain"], &[("BLOODRUST_RUSTC", tc.to_str().unwrap())]);
+        assert_code(&out, 0);
+        let text = stdout(&out);
+        assert!(text.contains("(stock)"), "{text}");
+        assert!(text.contains("source: stock"), "{text}");
+        assert!(text.contains("RUSTC for child cargo: unchanged"), "{text}");
+        assert!(text.contains("bloodrustc selection: off"), "{text}");
+        assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    #[test]
+    fn env_rustc_wins_over_installed_toolchain() {
+        let (project, custom, _tc) = setup("tc-env", true);
+        let out = run(
+            &project,
+            &["toolchain"],
+            &[
+                ("BLOODRUST_BLOODRUSTC", "1"),
+                ("BLOODRUST_RUSTC", custom.to_str().unwrap()),
+            ],
+        );
+        assert_code(&out, 0);
+        let text = stdout(&out);
+        assert!(text.contains("(env-custom)"), "{text}");
+        assert!(text.contains("source: BLOODRUST_RUSTC"), "{text}");
+        assert!(
+            text.contains(&format!("RUSTC for child cargo: {}", custom.display())),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn installed_toolchain_used_when_env_missing_or_broken() {
+        let (project, _custom, tc) = setup("tc-toolchain", true);
+        for env_rustc in [None, Some("/definitely/missing/rustc")] {
+            let mut envs = vec![("BLOODRUST_BLOODRUSTC", "1")];
+            if let Some(v) = env_rustc {
+                envs.push(("BLOODRUST_RUSTC", v));
+            }
+            let out = run(&project, &["toolchain"], &envs);
+            assert_code(&out, 0);
+            let text = stdout(&out);
+            assert!(text.contains("(bloodrustc-toolchain)"), "{text}");
+            assert!(text.contains("source: rustup toolchain bloodrustc"), "{text}");
+            assert!(
+                text.contains(&format!("RUSTC for child cargo: {}", tc.display())),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn falls_back_to_stock_with_notice_when_bloodrustc_missing() {
+        let (project, _custom, _tc) = setup("tc-fallback", false);
+        let out = run(&project, &["toolchain"], &[("BLOODRUST_BLOODRUSTC", "1")]);
+        assert_code(&out, 0);
+        let text = stdout(&out);
+        // The notice is printed for commands that build, not for the report itself.
+        assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+        let built = run(&project, &["bench", "--help"], &[("BLOODRUST_BLOODRUSTC", "1")]);
+        let err = String::from_utf8_lossy(&built.stderr);
+        assert_eq!(err.lines().count(), 1, "{err}");
+        assert!(err.contains("bloodrustc not found"), "{err}");
+        assert!(err.contains("using stock rustc"), "{err}");
+        let quiet = run(&project, &["bench", "--help"], &[("BLOODRUST_BLOODRUSTC", "0")]);
+        assert!(!String::from_utf8_lossy(&quiet.stderr).contains("bloodrustc not found"));
+        assert!(text.contains("(stock)"), "{text}");
+        assert!(text.contains("source: stock"), "{text}");
+        assert!(text.contains("RUSTC for child cargo: unchanged"), "{text}");
+    }
+
+    #[test]
+    fn config_switch_turns_selection_on_and_env_switch_overrides_it() {
+        let (project, _custom, _tc) = setup("tc-config", true);
+        project.write("bloodrust.toml", "[toolchain]\nbloodrustc = true\n");
+        let out = run(&project, &["toolchain"], &[]);
+        let text = stdout(&out);
+        assert!(text.contains("(bloodrustc-toolchain)"), "{text}");
+        assert!(text.contains("bloodrust.toml [toolchain] bloodrustc = true"), "{text}");
+        let out = run(&project, &["toolchain"], &[("BLOODRUST_BLOODRUSTC", "0")]);
+        let text = stdout(&out);
+        assert!(text.contains("source: stock"), "{text}");
+        assert!(text.contains("BLOODRUST_BLOODRUSTC=0"), "{text}");
+    }
+
+    #[test]
+    fn json_output_and_doctor_alias() {
+        let (project, _custom, _tc) = setup("tc-json", true);
+        let out = run(&project, &["doctor", "--json"], &[("BLOODRUST_BLOODRUSTC", "1")]);
+        assert_code(&out, 0);
+        let text = stdout(&out);
+        assert!(text.contains("\"schema\":\"bloodrust-toolchain/v1\""), "{text}");
+        assert!(text.contains("\"source\":\"rustup toolchain bloodrustc\""), "{text}");
+        assert_code(&run(&project, &["toolchain", "--bogus"], &[]), 2);
+    }
+}
