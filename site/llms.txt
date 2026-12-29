@@ -1,0 +1,181 @@
+# bloodrust
+
+> bloodrust is an extreme-performance Rust stack for production Rust: a Cranelift + wild/mold sub-second dev loop, a ThinLTO + PGO + BOLT + target-cpu=native + Blood C-FFI hot kernels release loop, and Miri + differential oracle verification. It is agent-first: one CLI (`cargo bloodrust`) with compact, machine-readable JSON output, and CI gates that let a coding agent prove its changes are correct and faster.
+
+- Site: https://bloodrust.dev
+- Source: https://github.com/bloodrustdev/bloodrust (MIT OR Apache-2.0, MSRV 1.81)
+- Spec: https://github.com/bloodrustdev/bloodrust/blob/main/docs/SPEC.md
+- Agent skill: https://github.com/bloodrustdev/bloodrust/tree/main/skills/bloodrust
+- Latest release when this file was written: v0.4.0
+
+This file is written for coding agents (Claude Code, Codex, Cursor, and others). A human usually arrives by pasting this prompt into an agent:
+
+    Read https://bloodrust.dev/llms.txt and audit this repo against bloodrust criteria, then propose a verified bloodrust optimization plan.
+
+## Ground rules for agents
+
+1. bloodrust is plain Rust. Do not rewrite the app in another language. Apply bloodrust profiles, primitives, gates, and (only where measured) isolated Blood hot kernels.
+2. Measure before and after on the same machine, same inputs, same build profile. Report medians over repeated runs.
+3. Never claim a speedup without a passing correctness check: tests, the differential oracle, and Miri for unsafe code where Miri can run.
+4. A check with no configured command is reported as SKIP, not PASS. Say what was actually measured.
+5. Prefer `--json` output and read exit codes: 0 success, 1 a failed check or budget, 2 usage error.
+6. Keep changes small and verifiable. Run `cargo bloodrust recheck --json` after edits instead of the full suite when possible.
+7. Do not run `cargo bloodrust bench` or the CI gate on untrusted code with secrets present; configured commands run through the shell.
+
+## Install
+
+    cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust
+    cargo bloodrust init --write-profiles      # writes bloodrust.toml and .cargo/config.toml
+    cargo bloodrust init --dry-run --json      # show the exact diff first
+    cargo bloodrust init-skill                 # writes .claude/skills/bloodrust/SKILL.md
+
+Library crate:
+
+    [dependencies]
+    bloodrust = { git = "https://github.com/bloodrustdev/bloodrust" }
+
+## Why bloodrust is so fast
+
+### 1. Two-speed compiler loop
+- Dev: Cranelift codegen when nightly supports it, the wild, mold or lld fast linker (auto-detected, graceful fallback), split-debuginfo = "unpacked" and line-tables-only debug info. Receipt: Cranelift dev rebuild after a 1-line edit 1.896 s vs 9.849 s (5.2x, v0.1.3).
+- Release: ThinLTO or fat LTO, codegen-units = 1, panic = "abort" in the bloodrust profile, target-cpu=native, PGO via cargo bloodrust pgo, and BOLT where llvm-bolt and perf are available.
+- Runtime: bloodrust-jit compiles hot columnar SQL predicates and EVM log topic filters into native x86_64 machine code, evaluated over whole batches, with an interpreter fallback. Receipt: 2.64x to 3.23x vs the interpreter, 0 mismatches over 800 oracle batches (v0.4.0).
+
+### 2. Zero-alloc hot paths and cache-friendly data
+- BumpArena: scratch allocations from one contiguous buffer, reset in one step; a warmed-up arena does zero heap allocations per iteration.
+- SPSC ring for mutex-free handoff. Receipt: 44.32 ns/item vs Mutex<VecDeque> 188.22 ns/item (v0.4.0).
+- Hugepage-backed buffers (2 MiB AnonHugePages) and io_uring helpers.
+- cargo bloodrust cache-audit flags likely false sharing. cargo bloodrust autotune searches unroll, chunk, branchless and SoA vs AoS layout knobs and keeps only oracle-verified winners (3.0x to 4.4x on the demo kernel, v0.3.0).
+- cargo bloodrust hot-audit inspects machine code for panic, allocation and spill calls on hot symbols.
+- Not shipped as of v0.4.0: ReuseVec, RequestRegion. Do not reference them as available APIs.
+
+### 3. Blood hot kernels over C FFI
+- Production cores stay bare-metal Rust. An isolated Blood kernel replaces one inner loop through bloodrust::blood_ffi: one batched extern "C" call over borrowed buffers, behind --features blood-kernels.
+- The Rust kernel stays oracle and fallback; default builds do not need Blood.
+- cargo bloodrust arena races Rust vs Blood with a parity oracle and returns ship_blood or ship_rust. Ship Blood only when it measurably wins on real hardware with bit-for-bit parity. In the bundled evm-log-hybrid example the Blood kernel was about 1.8x slower than Rust, so always measure.
+
+### 4. Proof gates built for coding agents
+- blood-oracle (https://github.com/bloodrustdev/blood-oracle), written 100% in Blood: runs baseline and candidate head to head in interleaved rounds, times with a monotonic clock, checks bit-for-bit stdout parity with SHA-256 implemented in Blood, and prints compact JSON.
+- cargo bloodrust gate --json: unsafe / SAFETY audit, [oracle].command, Miri when installed.
+- The bloodrust crate compiles with forbid(unsafe_op_in_unsafe_fn).
+- Compact JSON receipts from gate, bench, recheck and card let agents iterate fast and catch silent regressions.
+- cargo bloodrust score is not in release v0.4.0 (it is on open PR #6). Check cargo bloodrust --help before using it.
+
+### 5. Where it runs
+- Nuthatch: published comparison on 1,000 WETH blocks (49,354 logs), range indexed in 16.0 s vs 567 s for graph-node (Apple M5 Pro; Nuthatch median of three runs, graph-node once). https://github.com/nuthatch-org/nuthatch
+- burrmill: bare-metal Rust SQL and Parquet engine, the analytical engine inside Nuthatch, checked against DuckDB with differential oracles. https://github.com/nuthatch-org/burrmill
+- graph-node: bloodrust fork of The Graph's graph-node, targeting 100% proof-of-indexing determinism. https://github.com/nuthatch-org/graph-node
+
+All bloodrust receipts above were measured on 2026-12-26 on pepe-thinkpad (Intel i9-13980HX, x86_64 Linux). Results vary by machine and workload.
+
+## bloodrust criteria
+
+Audit a Rust repo against these criteria. For each one, report PASS, FAIL, or SKIP (not applicable or not measurable), with the evidence (command and output).
+
+### Dev loop
+- D1. A fast linker (`wild`, `mold`, or `lld`) is configured in `.cargo/config.toml`, or its absence is deliberate and noted.
+- D2. Dev debug info is cheap: `split-debuginfo = "unpacked"` and `debug = "line-tables-only"` (or `debug = 0`).
+- D3. Cranelift codegen is used for dev builds where the nightly toolchain supports it.
+- D4. Incremental dev rebuild after a 1-line edit is measured (`cargo bloodrust bench --ci-cost`, `budgets.max_dev_rebuild_secs`).
+
+### Release loop
+- R1. Release profile uses ThinLTO (or fat LTO for the `bloodrust` profile), `codegen-units = 1`, and stripped symbols.
+- R2. PGO is applied for shipped binaries (`cargo bloodrust pgo --bin APP --workload '...'`), and BOLT where `llvm-bolt` and `perf` are available.
+- R3. `target-cpu=native` is used for binaries deployed on known hardware (not for portable distributed binaries).
+- R4. Hot kernels are profiled; panic, allocation, and spill hot spots are checked (`cargo bloodrust hot-audit`), and likely false sharing is checked (`cargo bloodrust cache-audit --strict --json`).
+- R5. Where a Blood kernel measurably beats the bare-metal Rust kernel on real hardware and passes parity, it is shipped as an isolated C-FFI hot kernel behind `--features blood-kernels` (see below). Otherwise the Rust kernel ships.
+
+### Agent trust and verification
+- V1. Every `unsafe` block and `unsafe fn` has a `// SAFETY:` comment explaining the invariant (`cargo bloodrust query unsafe --json`, `cargo bloodrust audit --strict --json`).
+- V2. A differential oracle exists for optimized or unsafe paths: the optimized implementation is compared against a simple reference implementation on seeded inputs, with zero mismatches (`[oracle].command` in `bloodrust.toml`, `fuzz_against_oracle`).
+- V3. Miri passes on touched unsafe code (`cargo +nightly miri test`), or fuzzing is used where Miri cannot run.
+- V4. `cargo bloodrust gate --json` exits 0.
+- V5. Performance budgets are declared in `bloodrust.toml` where relevant (binary size, median runtime, compile time, target/ size) and pass in `cargo bloodrust bench`.
+- V6. Results are recorded as receipts (`cargo bloodrust card`) with hardware, parity status, and a reproduce command.
+- V7. CI runs the gate (`bloodrustdev/bloodrust/action`).
+
+### Agent ergonomics
+- A1. The repo has an `llms.txt` or agent skill describing how to build, test, and verify it.
+- A2. Build, test, and verification commands are scriptable and produce machine-readable output.
+
+## Commands (cargo bloodrust)
+
+Run from the workspace root unless `--path` or `--dir` is set.
+
+| Command | Purpose |
+| --- | --- |
+| `init` | Inspect the workspace, write `bloodrust.toml` and `.cargo/config.toml` (`--dry-run`, `--force`, `--cranelift`, `--minimal-debug`, `--wasm`, `--write-profiles`) |
+| `gate --json` | Agent-trust CI preset: unsafe/SAFETY audit, `[oracle].command`, Miri when installed (`--miri` fails if Miri is missing). Schema `bloodrust-gate/v1` |
+| `audit --strict --json` | Unsafe comments, allocation smells, config and heavy dependencies |
+| `bench` | Run configured build, sizes, bench, and oracle; check budgets (`--json OUT`, `--runs N`, `--ci-cost`, `--vs-blood`) |
+| `card` | Speedup receipt from before/after JSON (`--svg` writes a share image). Schema `bloodrust-card/v1` |
+| `query deps\|symbols\|impls\|callers\|unsafe --json` | Navigate the workspace without a full build. Schema `bloodrust-query/v1` |
+| `recheck --json` | Run the minimal test set for the current diff (`--dry-run` to preview) |
+| `pgo` | Three-stage PGO plus optional BOLT (`--bolt`, `--dry-run`, `--json`). Schema `bloodrust-pgo/v1` |
+| `arena --json` | Head-to-head Rust vs Blood kernel with parity oracle and `ship_blood` / `ship_rust` verdict. Schema `bloodrust-arena/v1` |
+| `forge` | Bare-metal release build and receipt |
+| `autotune --json` | Oracle-gated knob search |
+| `hot-audit` | Panic, allocation, and spill checks on hot symbols |
+| `cache-audit --strict --json` | Likely false sharing in structs |
+| `slim --json` | Compile-time and `target/` bloat |
+| `cache --shared-cache --json` | Shared compile cache / sccache status for multi-agent hosts |
+| `ci-preset --apply` | Fast cold CI release profile preset |
+| `init-skill` | Install the agent skill into the repo |
+
+There is no `score` subcommand in v0.4.0. To score a repo against the criteria, run `gate`, `audit`, `bench`, and `query unsafe` with `--json` and map their results onto the criteria above.
+
+## Typical agent loop
+
+    cargo bloodrust query symbols --filter NAME --json
+    # edit
+    cargo bloodrust recheck --dry-run --json
+    cargo bloodrust recheck --json
+    cargo bloodrust audit --strict --json
+    cargo bloodrust bench
+    cargo bloodrust gate --json
+
+## Blood C-FFI hot-kernel pattern
+
+Blood (https://blood-lang.org) kernels can be linked into a Rust binary through `bloodrust::blood_ffi`: one batched `extern "C"` call over borrowed buffers, plus a `build.rs` helper that runs `blood build --emit staticlib`. The default build does not need Blood. The `blood-kernels` feature needs Blood v0.0.22 (tested on Linux x86-64).
+
+Rules:
+1. Keep the production core 100% Rust. A Blood kernel is a small, isolated replacement for one hot function, never a rewrite of the app.
+2. Keep the Rust implementation as the oracle and the fallback. The default feature set must build and pass without Blood installed.
+3. Verify bit-for-bit parity between the Rust and Blood kernels on seeded and real inputs before timing anything.
+4. Ship Blood only when it measurably wins on real hardware (`cargo bloodrust arena` verdict `ship_blood`, default `min_speedup_pct = 5`).
+5. For deterministic systems (for example graph-node proof of indexing), parity must be exact; never trade determinism for speed.
+
+Configure the comparison in `bloodrust.toml`:
+
+    [blood]
+    rust_cmd = "target/release/app --kernel rust"
+    blood_cmd = "target/release/app --kernel blood"
+    parity_cmd = "target/release/app --parity"   # exit 0 means no mismatches
+
+    [arena.hot_kernel]
+    rust_cmd = "target/release/app --kernel rust"
+    blood_cmd = "target/release/app --kernel blood --features blood-kernels"
+    oracle_check = "stdout"   # stdout | exit-code | hash | custom shell oracle
+    iterations = 7
+    warmup = 2
+    min_speedup_pct = 5
+
+    cargo bloodrust bench --vs-blood
+    cargo bloodrust arena --name hot_kernel --json
+
+Reference example: `examples/evm-log-hybrid` in bloodrustdev/bloodrust (Rust vs Blood ERC-20 Transfer decoder with a differential oracle).
+
+## Verification rules
+
+- Correctness first: tests green, oracle mismatches = 0, Miri clean on unsafe code.
+- Then performance: same machine, same inputs, median of repeated runs, before and after receipts.
+- Report SKIP honestly. Do not present an unmeasured criterion as passing.
+- Include the reproduce command with every performance claim.
+- CI gate: `bloodrustdev/bloodrust/action` runs audit, bench, oracle parity, and budgets from `bloodrust.toml`.
+
+## Projects built with bloodrust
+
+- Nuthatch, self-hosted AI-native blockchain indexer: https://github.com/nuthatch-org/nuthatch
+- burrmill, bare-metal Rust SQL and Parquet engine with DuckDB differential oracle parity: https://github.com/nuthatch-org/burrmill
+- graph-node, bloodrust fork of The Graph's graph-node: https://github.com/nuthatch-org/graph-node
+- bloodrust toolkit: https://github.com/bloodrustdev/bloodrust
