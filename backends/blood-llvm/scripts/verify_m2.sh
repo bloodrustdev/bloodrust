@@ -84,26 +84,52 @@ for name in factorial array hash dispatch fields chain widths; do
     echo "$name: stdout and exit match"
 done
 echo "7/7 kernels (100% parity)"
-python3 - <<'PY'
+
+cp ../../fixtures/bench_clang_o0_500.c .
+clang-18 -O0 -Xclang -disable-O0-optnone -S -emit-llvm bench_clang_o0_500.c -o bench.ll
+sha256sum bench.ll
+python3 - > driver.c <<'PY'
+print('#include <stdio.h>')
+print('int main(void) {')
+for i in range(500):
+    print(f'    extern long fn_{i}(long);')
+    print(f'    for (long n = 0; n <= 10; ++n) printf("%ld\\n", fn_{i}(n));')
+print('    return 0;\n}')
+PY
+./blood-llvm bench.ll -o blood.o
+llc-18 -O0 -filetype=obj bench.ll -o ref.o
+for target in ref blood; do
+    clang-18 -no-pie driver.c "$target.o" -o "$target"
+    "./$target" > "$target.out"
+    size -A "$target.o" | awk -v name="$target" '$1 == ".text" {print name, ".text bytes", $2}'
+done
+diff -u ref.out blood.out
+echo "500/500 Clang -O0 functions: stdout and exit match"
+
+: > empty.ll
+lock="$HOME/orchestra/state/bench.lock"
+if [[ ! -e "$lock" ]]; then lock="${TMPDIR:-/tmp}/blood-llvm-$UID.lock"; fi
+flock "$lock" python3 - <<'PY'
+from os import getloadavg
+from platform import node
 from statistics import median
 from subprocess import run
 from time import perf_counter_ns
 
-with open('bench.ll','w') as out:
-    for i in range(500):
-        print(f'define i64 @bench{i}(i64 %x0) {{',file=out)
-        for j in range(20):
-            op = ('add','xor','mul','sub')[j%4]
-            print(f'  %x{j+1} = {op} i64 %x{j}, {i+j+1}',file=out)
-        print('  ret i64 %x20\n}',file=out)
-
-commands = [['./blood-llvm'], ['llc-18','-O0','-filetype=obj']]
-samples = [[],[]]
-for trial in range(5):
-    for k in (0,1) if trial%2 == 0 else (1,0):
-        start = perf_counter_ns()
-        run(commands[k]+['bench.ll','-o',f'bench{k}.o'],check=True)
-        samples[k].append((perf_counter_ns()-start)/1e6)
-blood, llc = map(median,samples)
-print(f'500 functions, 10500 instructions, median of 5: blood {blood:.3f} ms, llc {llc:.3f} ms, {llc/blood:.2f}x')
+trials = 20
+print(f'{node()}, load average {getloadavg()}, end-to-end medians of {trials} trials')
+for source, label in [('bench.ll', 'Clang -O0, 500 functions, 18200 instructions'),
+                      ('empty.ll', 'Empty module startup')]:
+    commands = [['./blood-llvm', source, '-o', 'blood.o'],
+                ['llc-18', '-O0', '-filetype=obj', source, '-o', 'ref.o']]
+    for command in commands:
+        run(command, check=True)  # Warm both compilers and the input cache.
+    samples = [[], []]
+    for trial in range(trials):
+        for k in (0, 1) if trial % 2 == 0 else (1, 0):
+            start = perf_counter_ns()
+            run(commands[k], check=True)
+            samples[k].append((perf_counter_ns() - start) / 1e6)
+    blood, llc = map(median, samples)
+    print(f'{label}: blood-llvm {blood:.3f} ms, llc-18 {llc:.3f} ms, {llc/blood:.2f}x')
 PY
