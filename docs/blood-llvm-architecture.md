@@ -91,3 +91,40 @@ Stack-slot spills increase code size. On this fixture, `size -A` reports
 378,500 bytes of `.text` for blood-llvm versus 52,789 for llc (7.17x).
 GNU `size` reports 378,516 versus 76,023 bytes (4.98x) in its broader
 `text` column, which includes read-only data and unwind tables.
+
+### Single-kernel latency
+
+The 7 C kernels from `verify_m2.sh` and the 6 Rust kernels from
+`verify_m3_rust.sh` were re-measured end to end on merged main (`71f3ccd`)
+on pepe-thinkpad (Intel Core i9-13980HX) with Blood v0.0.22 and LLVM 18.1.8.
+Each time is the median of 21 warm, interleaved runs under the benchmark
+lock, alternating compiler order. The run started at 08:43:50 EET and ended
+at 08:43:58 EET. Load averages were 4.92, 3.52 and 3.65 at the start and
+4.76, 3.51 and 3.65 at the end, over 1, 5 and 15 minutes.
+
+| kernel | llc-18 ms | blood-llvm ms | ratio |
+| --- | ---: | ---: | ---: |
+| empty module | 16.166 | 1.054 | 15.34x |
+| C factorial | 15.708 | 1.164 | 13.49x |
+| C array | 18.936 | 1.177 | 16.09x |
+| C hash | 14.440 | 1.206 | 11.97x |
+| C dispatch | 14.643 | 1.092 | 13.41x |
+| C fields | 16.320 | 1.120 | 14.57x |
+| C chain | 18.477 | 1.183 | 15.62x |
+| C widths | 13.621 | 1.163 | 11.71x |
+| Rust arithmetic | 13.066 | 1.027 | 12.73x |
+| Rust branch | 13.056 | 1.133 | 11.52x |
+| Rust widths | 17.591 | 1.111 | 15.83x |
+| Rust copy | 15.330 | 1.161 | 13.21x |
+| Rust fill | 12.456 | 1.066 | 11.69x |
+| Rust checked | 14.626 | 1.124 | 13.01x |
+| Clang -O0, 500 functions | 112.017 | 16.065 | 6.97x |
+
+The single kernels are dominated by process startup: each takes blood-llvm
+about 1.0 to 1.2 ms and llc-18 about 12 to 19 ms, close to the empty module.
+
+In this run the 500-function Clang fixture measured **6.97x** end to end
+(112.017 ms versus 16.065 ms). The blood-llvm time matches the 16.050 ms
+above, but llc-18 took longer than the 88.184 ms above, so the ratio is
+higher. Treat 5.49x as the headline from the earlier run and this as a
+second observation on the same host.
