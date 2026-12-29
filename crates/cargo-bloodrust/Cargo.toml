@@ -19,6 +19,12 @@ path = "src/main.rs"
 name = "bloodrust"
 path = "src/alias.rs"
 
+[features]
+# Off by default until bloodrustc is public. To make bloodrustc the default
+# compiler choice, set: default = ["bloodrustc"]
+default = []
+bloodrustc = []
+
 [dependencies]
 proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 syn = { version = "2", default-features = false, features = ["parsing", "visit", "full", "printing"] }
