@@ -18,6 +18,8 @@ mod bench;
 mod build_cache;
 mod cache_audit;
 mod card;
+#[cfg(target_os = "linux")]
+mod check;
 mod ci_cost;
 mod ci_preset;
 mod config;
@@ -544,6 +546,10 @@ Options:
 fn run_check(args: &[String]) -> i32 {
     let mut cargo = std::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cargo.arg("check").args(args);
+    #[cfg(target_os = "linux")]
+    if let Some(code) = check::run(args, &mut cargo) {
+        return code;
+    }
     #[cfg(unix)]
     let error = {
         use std::os::unix::process::CommandExt;

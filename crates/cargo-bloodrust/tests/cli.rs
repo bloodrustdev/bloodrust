@@ -2229,3 +2229,51 @@ fn check_matches_cargo_after_edits_and_on_warm_runs() {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn direct_check_skips_only_unchanged_clean_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::new("warm-check");
+    project
+        .write(
+            "Cargo.toml",
+            "[package]\nname='probe'\nversion='0.1.0'\nedition='2021'\n[workspace]\n",
+        )
+        .write("src/lib.rs", "pub fn f() {}")
+        .write(
+            "target/probe",
+            "#!/bin/sh\necho called >> target/calls\nexec \"$REAL_CARGO\" \"$@\"\n",
+        );
+    let probe = project.0.join("target/probe");
+    fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_bloodrust"))
+            .current_dir(&project.0)
+            .env("CARGO", &probe)
+            .env("REAL_CARGO", env!("CARGO"))
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("RUSTC_WORKSPACE_WRAPPER")
+            .env_remove("RUSTC")
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .args(["check", "--quiet", "--offline"])
+            .output()
+            .unwrap()
+    };
+    assert!(run().status.success());
+    let calls = project.read("target/calls");
+    assert!(run().status.success());
+    assert_eq!(project.read("target/calls"), calls);
+    project.write("src/lib.rs", "pub fn f() { let unused = 1; }");
+    for _ in 0..2 {
+        let out = run();
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("unused"));
+    }
+    project.write("src/lib.rs", "pub fn f() { let _: u8 = false; }");
+    for _ in 0..2 {
+        assert_eq!(run().status.code(), Some(101));
+    }
+}
