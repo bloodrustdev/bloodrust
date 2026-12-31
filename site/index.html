@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>bloodrust: extreme-performance Rust, built for coding agents</title>
-<meta name="description" content="bloodrust is an extreme-performance Rust stack: Cranelift + wild/mold sub-second dev loop, ThinLTO + PGO + BOLT + Blood C-FFI hot kernels release loop, Miri + differential oracle verification. Agent-first, with machine-readable JSON output.">
+<meta name="description" content="bloodrust is an extreme-performance Rust stack: fast Cranelift + wild/mold dev loop, ThinLTO + PGO + BOLT + Blood C-FFI hot kernels release loop, Miri + differential oracle verification. Agent-first, with machine-readable JSON output.">
 <link rel="canonical" href="https://bloodrust.dev/">
 <link rel="icon" type="image/png" href="/assets/favicon.png">
 <link rel="preload" as="image" type="image/avif" media="(max-width:768px)" href="/assets/bloodrust-guardian-mobile-2x.avif" imagesrcset="/assets/bloodrust-guardian-mobile.avif 520w, /assets/bloodrust-guardian-mobile-2x.avif 720w" imagesizes="100vw" fetchpriority="high">
@@ -91,7 +91,7 @@ h2::before{font-size:10px}
   <div class="hero-text">
     <p class="hud"><b>bloodrust</b> // cargo bloodrust // agent-first</p>
     <h1><span class="nowrap">Extreme-performance</span> Rust, <span>built for coding agents.</span></h1>
-    <p class="lead">bloodrust is an extreme-performance Rust stack: a Cranelift + wild/mold sub-second dev loop, a ThinLTO + PGO + BOLT + Blood C-FFI hot kernels release loop, and Miri + differential oracle verification.</p>
+    <p class="lead">bloodrust is an extreme-performance Rust stack: a fast Cranelift + wild/mold dev loop, a ThinLTO + PGO + BOLT + Blood C-FFI hot kernels release loop, and Miri + differential oracle verification.</p>
     <p class="muted desktop-only">Plain Rust. No new language to learn. One CLI, <code>cargo bloodrust</code>, with compact JSON output for agents.</p>
 
     <div class="prompt" id="prompt">
@@ -111,13 +111,13 @@ h2::before{font-size:10px}
 <main>
 <section id="why">
   <h2>Why bloodrust is so fast</h2>
-  <p class="muted">Four engineering mechanisms, each backed by a receipt or a check you can rerun. Numbers below come from the receipts published in <a href="https://github.com/bloodrustdev/bloodrust#verified-release-receipts">bloodrustdev/bloodrust</a> and <a href="https://github.com/nuthatch-org/nuthatch">nuthatch</a>.</p>
+  <p class="muted">Four engineering mechanisms, each backed by a receipt or a check you can rerun. Numbers below come from the receipts published in <a href="https://github.com/bloodrustdev/bloodrust#verified-release-receipts">bloodrustdev/bloodrust</a>.</p>
   <div class="why-grid">
     <div class="why"><div class="num">01</div><h3>Two-speed compiler loop</h3>
       <p>Dev and release builds want opposite things, so bloodrust tunes them separately.</p>
       <ul>
         <li><strong>Dev:</strong> Cranelift codegen when nightly supports it, the <code>wild</code>, <code>mold</code> or <code>lld</code> fast linker (auto-detected, graceful fallback), and <code>split-debuginfo = "unpacked"</code> with line-tables-only debug info.</li>
-        <li><strong>Release:</strong> ThinLTO or fat LTO, <code>codegen-units = 1</code>, <code>panic = "abort"</code> in the <code>bloodrust</code> profile, <code>target-cpu=native</code>, PGO, and BOLT where <code>llvm-bolt</code> and <code>perf</code> are available.</li>
+        <li><strong>Release:</strong> ThinLTO or fat LTO, <code>codegen-units = 1</code>, <code>panic = "unwind"</code> in the <code>bloodrust</code> profile, <code>target-cpu=native</code>, PGO, and BOLT where <code>llvm-bolt</code> and <code>perf</code> are available.</li>
         <li><strong>Runtime:</strong> <code>bloodrust-jit</code> compiles hot columnar and EVM log predicates into native x86_64 machine code, evaluated over whole batches, with an interpreter fallback that is checked against it.</li>
       </ul></div>
     <div class="why"><div class="num">02</div><h3>Zero-alloc hot paths and cache-friendly data</h3>
@@ -136,7 +136,7 @@ h2::before{font-size:10px}
       </ul></div>
     <div class="why"><div class="num">04</div><h3>Proof gates built for coding agents</h3>
       <ul>
-        <li><code>blood-oracle</code>, written 100% in Blood, runs baseline and candidate head to head in interleaved rounds and checks bit-for-bit stdout parity with its own SHA-256.</li>
+        <li><code>blood-oracle</code>, written in Blood, runs baseline and candidate head to head in interleaved rounds and checks bit-for-bit stdout parity with its own SHA-256.</li>
         <li><code>cargo bloodrust gate --json</code> runs the unsafe / <code>// SAFETY:</code> audit, the differential oracle, and Miri when installed.</li>
         <li>The <code>bloodrust</code> crate compiles with <code>forbid(unsafe_op_in_unsafe_fn)</code>, so every unsafe operation needs its own explicit <code>unsafe</code> block and safety case.</li>
         <li>Compact JSON receipts (<code>gate</code>, <code>bench</code>, <code>recheck</code>, <code>card</code>) let agents iterate quickly and catch silent regressions before they ship.</li>
@@ -147,7 +147,7 @@ h2::before{font-size:10px}
   <div class="receipts"><table>
     <tr><td>5.2x</td><td>Cranelift dev rebuild after a 1-line edit: 1.896 s vs 9.849 s (v0.1.3).</td></tr>
     <tr><td>2.64x to 3.23x</td><td><code>bloodrust-jit</code> native x86_64 predicates vs the interpreter, 0 mismatches over 800 oracle batches (v0.4.0).</td></tr>
-    <tr><td>4.25x</td><td>SPSC ring 44.32 ns/item vs <code>Mutex&lt;VecDeque&gt;</code> 188.22 ns/item (v0.4.0).</td></tr>
+    <tr><td>SPSC</td><td>SPSC ring 44.32 ns/item vs <code>Mutex&lt;VecDeque&gt;</code> 188.22 ns/item; <code>std::sync::mpsc</code> is faster still at 22.77 ns/item in this unbatched ping-pong run (v0.4.0).</td></tr>
     <tr><td>3.0x to 4.4x</td><td><code>autotune</code> winner on the demo kernel, 0 oracle mismatches, Miri pass (v0.3.0).</td></tr>
     <tr><td>under 500 ms</td><td><code>recheck</code> ran the 6 impacted tests plus oracle targets in 493.612 ms with nextest (v0.3.0).</td></tr>
   </table></div>
@@ -155,20 +155,20 @@ h2::before{font-size:10px}
 
   <h3 style="margin:26px 0 8px">Where it runs</h3>
   <div class="stack">
-    <div class="card"><h3>Nuthatch</h3><p class="muted">Self-hosted onchain indexer. Published comparison on 1,000 WETH blocks (49,354 logs): range indexed in 16.0 s vs 567 s for graph-node (Apple M5 Pro; Nuthatch median of three runs, graph-node once).</p></div>
+    <div class="card"><h3>Nuthatch</h3><p class="muted">Self-hosted onchain indexer.</p></div>
     <div class="card"><h3>burrmill</h3><p class="muted">Bare-metal Rust SQL and Parquet engine, the analytical engine inside Nuthatch, checked against DuckDB with differential oracles.</p></div>
-    <div class="card"><h3>graph-node</h3><p class="muted">bloodrust fork of The Graph's graph-node, targeting 100% proof-of-indexing determinism.</p></div>
+    <div class="card"><h3>graph-node</h3><p class="muted">bloodrust fork of The Graph's graph-node, targeting exact proof-of-indexing determinism.</p></div>
   </div>
 </section>
 
 <section id="how">
   <h2>Three loops, one command</h2>
   <div class="grid">
-    <div class="card"><h3>Dev loop</h3><p>Cranelift codegen when nightly supports it, plus the <code>wild</code>, <code>mold</code> or <code>lld</code> fast linker (auto-detected, graceful fallback) and minimal debug info, for sub-second rebuilds.</p></div>
+    <div class="card"><h3>Dev loop</h3><p>Cranelift codegen when nightly supports it, plus the <code>wild</code>, <code>mold</code> or <code>lld</code> fast linker (auto-detected, graceful fallback) and minimal debug info, for faster rebuilds.</p></div>
     <div class="card"><h3>Release loop</h3><p>LLVM with ThinLTO, <code>codegen-units = 1</code>, PGO, optional BOLT, and <code>target-cpu=native</code>. Small, isolated Blood hot kernels link in over C FFI behind <code>--features blood-kernels</code> wherever Blood measurably beats bare-metal Rust.</p></div>
     <div class="card"><h3>Agent-trust gates</h3><p><code>cargo bloodrust gate --json</code> runs the unsafe / <code>// SAFETY:</code> audit, the differential oracle command, and Miri when installed. A speedup only counts when parity passes.</p></div>
   </div>
-  <h2 style="margin-top:28px">30-second quickstart</h2>
+  <h2 style="margin-top:28px">Quickstart</h2>
   <pre>cargo install --git https://github.com/bloodrustdev/bloodrust cargo-bloodrust
 cd your-existing-crate
 cargo bloodrust init --write-profiles
@@ -183,10 +183,10 @@ cargo bloodrust card --before before.json --after after.json --svg card.svg</pre
   <div class="projects">
     <a class="card" href="https://github.com/nuthatch-org/nuthatch"><h3>Nuthatch</h3><p class="muted">Self-hosted, AI-native blockchain indexer in one Rust binary. Benchmarked against Ponder, Envio and graph-node.</p></a>
     <a class="card" href="https://github.com/nuthatch-org/burrmill"><h3>burrmill</h3><p class="muted">Bare-metal Rust SQL and Parquet engine, checked bit for bit against DuckDB with a differential oracle.</p></a>
-    <a class="card" href="https://github.com/nuthatch-org/graph-node"><h3>graph-node</h3><p class="muted">Drop-in bloodrust fork of The Graph's graph-node, targeting 100% proof-of-indexing determinism.</p></a>
+    <a class="card" href="https://github.com/nuthatch-org/graph-node"><h3>graph-node</h3><p class="muted">Drop-in bloodrust fork of The Graph's graph-node, targeting exact proof-of-indexing determinism.</p></a>
     <a class="card" href="https://github.com/bloodrustdev/bloodrust"><h3>bloodrustdev/bloodrust</h3><p class="muted">The toolkit itself: <code>bloodrust</code> primitives, <code>bloodrust-jit</code>, <code>cargo-bloodrust</code>, the agent skill, and the CI gate action.</p></a>
   </div>
-  <p class="muted">Benchmark numbers live in each project's own reproducible receipts. This page makes no performance claims of its own.</p>
+  <p class="muted">Every benchmark number on this page comes from a reproducible <a href="https://github.com/bloodrustdev/bloodrust#verified-release-receipts">receipt in the repo</a>.</p>
 </section>
 
 <section id="agents">

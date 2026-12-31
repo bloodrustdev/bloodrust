@@ -1,6 +1,6 @@
 # bloodrust
 
-> bloodrust is an extreme-performance Rust stack for production Rust: a Cranelift + wild/mold sub-second dev loop, a ThinLTO + PGO + BOLT + target-cpu=native + Blood C-FFI hot kernels release loop, and Miri + differential oracle verification. It is agent-first: one CLI (`cargo bloodrust`) with compact, machine-readable JSON output, and CI gates that let a coding agent prove its changes are correct and faster.
+> bloodrust is an extreme-performance Rust stack for production Rust: a fast Cranelift + wild/mold dev loop, a ThinLTO + PGO + BOLT + target-cpu=native + Blood C-FFI hot kernels release loop, and Miri + differential oracle verification. It is agent-first: one CLI (`cargo bloodrust`) with compact, machine-readable JSON output, and CI gates that let a coding agent prove its changes are correct and faster.
 
 - Site: https://bloodrust.dev
 - Source: https://github.com/bloodrustdev/bloodrust (MIT OR Apache-2.0, MSRV 1.81)
@@ -38,12 +38,12 @@ Library crate:
 
 ### 1. Two-speed compiler loop
 - Dev: Cranelift codegen when nightly supports it, the wild, mold or lld fast linker (auto-detected, graceful fallback), split-debuginfo = "unpacked" and line-tables-only debug info. Receipt: Cranelift dev rebuild after a 1-line edit 1.896 s vs 9.849 s (5.2x, v0.1.3).
-- Release: ThinLTO or fat LTO, codegen-units = 1, panic = "abort" in the bloodrust profile, target-cpu=native, PGO via cargo bloodrust pgo, and BOLT where llvm-bolt and perf are available.
+- Release: ThinLTO or fat LTO, codegen-units = 1, panic = "unwind" in the bloodrust profile, target-cpu=native, PGO via cargo bloodrust pgo, and BOLT where llvm-bolt and perf are available.
 - Runtime: bloodrust-jit compiles hot columnar SQL predicates and EVM log topic filters into native x86_64 machine code, evaluated over whole batches, with an interpreter fallback. Receipt: 2.64x to 3.23x vs the interpreter, 0 mismatches over 800 oracle batches (v0.4.0).
 
 ### 2. Zero-alloc hot paths and cache-friendly data
 - BumpArena: scratch allocations from one contiguous buffer, reset in one step; a warmed-up arena does zero heap allocations per iteration.
-- SPSC ring for mutex-free handoff. Receipt: 44.32 ns/item vs Mutex<VecDeque> 188.22 ns/item (v0.4.0).
+- SPSC ring for mutex-free handoff. Receipt: 44.32 ns/item vs Mutex<VecDeque> 188.22 ns/item; std::sync::mpsc is faster still at 22.77 ns/item in this unbatched ping-pong run (v0.4.0).
 - Hugepage-backed buffers (2 MiB AnonHugePages) and io_uring helpers.
 - cargo bloodrust cache-audit flags likely false sharing. cargo bloodrust autotune searches unroll, chunk, branchless and SoA vs AoS layout knobs and keeps only oracle-verified winners (3.0x to 4.4x on the demo kernel, v0.3.0).
 - cargo bloodrust hot-audit inspects machine code for panic, allocation and spill calls on hot symbols.
@@ -55,16 +55,16 @@ Library crate:
 - cargo bloodrust arena races Rust vs Blood with a parity oracle and returns ship_blood or ship_rust. Ship Blood only when it measurably wins on real hardware with bit-for-bit parity. In the bundled evm-log-hybrid example the Blood kernel was about 1.8x slower than Rust, so always measure.
 
 ### 4. Proof gates built for coding agents
-- blood-oracle (https://github.com/bloodrustdev/blood-oracle), written 100% in Blood: runs baseline and candidate head to head in interleaved rounds, times with a monotonic clock, checks bit-for-bit stdout parity with SHA-256 implemented in Blood, and prints compact JSON.
+- blood-oracle (https://github.com/bloodrustdev/blood-oracle), written in Blood: runs baseline and candidate head to head in interleaved rounds, times with a monotonic clock, checks bit-for-bit stdout parity with SHA-256 implemented in Blood, and prints compact JSON.
 - cargo bloodrust gate --json: unsafe / SAFETY audit, [oracle].command, Miri when installed.
 - The bloodrust crate compiles with forbid(unsafe_op_in_unsafe_fn).
 - Compact JSON receipts from gate, bench, recheck and card let agents iterate fast and catch silent regressions.
 - cargo bloodrust score is not in release v0.4.0 (it is on open PR #6). Check cargo bloodrust --help before using it.
 
 ### 5. Where it runs
-- Nuthatch: published comparison on 1,000 WETH blocks (49,354 logs), range indexed in 16.0 s vs 567 s for graph-node (Apple M5 Pro; Nuthatch median of three runs, graph-node once). https://github.com/nuthatch-org/nuthatch
+- Nuthatch: self-hosted onchain indexer. https://github.com/nuthatch-org/nuthatch
 - burrmill: bare-metal Rust SQL and Parquet engine, the analytical engine inside Nuthatch, checked against DuckDB with differential oracles. https://github.com/nuthatch-org/burrmill
-- graph-node: bloodrust fork of The Graph's graph-node, targeting 100% proof-of-indexing determinism. https://github.com/nuthatch-org/graph-node
+- graph-node: bloodrust fork of The Graph's graph-node, targeting exact proof-of-indexing determinism. https://github.com/nuthatch-org/graph-node
 
 All bloodrust receipts above were measured on 2026-12-26 on pepe-thinkpad (Intel i9-13980HX, x86_64 Linux). Results vary by machine and workload.
 
