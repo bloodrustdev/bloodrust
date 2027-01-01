@@ -2240,7 +2240,7 @@ fn direct_check_skips_only_unchanged_clean_runs() {
             "Cargo.toml",
             "[package]\nname='probe'\nversion='0.1.0'\nedition='2021'\n[workspace]\n",
         )
-        .write("src/lib.rs", "pub fn f() {}")
+        .write("src/lib.rs", "pub fn mode(path: &str) -> &str { path }")
         .write(
             "target/probe",
             "#!/bin/sh\necho called >> target/calls\nexec \"$REAL_CARGO\" \"$@\"\n",

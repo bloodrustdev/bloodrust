@@ -69,7 +69,12 @@ fn scan(root: &Path, dir: &Path, hash: &mut DefaultHasher, validate: bool) -> Op
                 local_manifest(root, &path, &fs::read_to_string(&path).ok()?)?;
             } else if path.extension().is_some_and(|e| e == "rs") {
                 let src = fs::read_to_string(&path).ok()?;
-                if src.contains("include") || (src.contains("path") && src.contains("mod")) {
+                // A substring such as "mode" cannot introduce a module.
+                let has_mod = || {
+                    src.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .any(|word| word == "mod")
+                };
+                if src.contains("include") || (src.contains("path") && has_mod()) {
                     return None;
                 }
             }

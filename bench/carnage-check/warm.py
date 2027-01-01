@@ -36,9 +36,9 @@ def timed(index, cwd):
 
 
 def interval(samples):
-    # 3rd and 10th order statistics cover the median with 96.14% confidence.
+    # Ranks 86 and 115 of 200 cover the median with 95.996% confidence.
     values = sorted(samples)
-    return f"{statistics.median(values):.3f} [{values[2]:.3f}, {values[9]:.3f}]"
+    return f"{statistics.median(values):.3f} [{values[85]:.3f}, {values[114]:.3f}]"
 
 
 def measure(scenario):
@@ -69,7 +69,7 @@ def measure(scenario):
             timed(1, cwd)
             subprocess.run(commands[0], cwd=cwd, check=True)
             rows = []
-            for block in range(13):
+            for block in range(201):
                 samples = [[], []]
                 for index in ([0, 1, 1, 0] if block % 2 else [1, 0, 0, 1]):
                     samples[index].append(timed(index, cwd))
