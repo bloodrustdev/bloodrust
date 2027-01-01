@@ -18,6 +18,8 @@ mod bench;
 mod build_cache;
 mod cache_audit;
 mod card;
+#[cfg(target_os = "linux")]
+mod check;
 mod ci_cost;
 mod ci_preset;
 mod config;
@@ -63,6 +65,7 @@ COMMANDS:
     init     Scaffold .cargo/config.toml, bloodrust.toml and release profiles
     gate     Agent-trust CI preset: unsafe audit, oracle and Miri (JSON for agents)
     card     Before/after speedup receipt for terminal or SVG (share on X)
+    check    Run cargo check with Cargo’s arguments and diagnostics
     build    Compile debug IR with --blood-llvm
     bench    Measure build, artifacts, benchmark, oracle and CI cost; write proof files
     audit    Static and build audit for unsafe, allocations, config and deps
@@ -538,6 +541,29 @@ Options:
     --json           Emit one bloodrust-prompt/v1 object on stdout
 ";
 
+// Keep Cargo in charge of freshness, diagnostic rendering and exit status.
+// Cargo sets CARGO to its own executable when invoking a subcommand.
+fn run_check(args: &[String]) -> i32 {
+    let mut cargo = std::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    cargo.arg("check").args(args);
+    #[cfg(target_os = "linux")]
+    if let Some(code) = check::run(args, &mut cargo) {
+        return code;
+    }
+    #[cfg(unix)]
+    let error = {
+        use std::os::unix::process::CommandExt;
+        cargo.exec()
+    };
+    #[cfg(not(unix))]
+    let error = match cargo.status() {
+        Ok(status) => return status.code().unwrap_or(1),
+        Err(error) => error,
+    };
+    eprintln!("error: could not run cargo check: {error}");
+    1
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     toolchain::apply_at_startup(&args);
@@ -560,6 +586,7 @@ fn dispatch(args: &[String]) -> i32 {
         "-h" | "--help" | "help" => {
             if let Some(sub) = rest.first().map(String::as_str) {
                 match sub {
+                    "check" => return run_check(&["--help".into()]),
                     "build" => style::print_help(BUILD_HELP),
                     "new" => style::print_help(NEW_HELP),
                     "init" => style::print_help(INIT_HELP),
@@ -603,6 +630,7 @@ fn dispatch(args: &[String]) -> i32 {
                 1
             }
         },
+        "check" => run_check(rest),
         "build" => run_build(rest),
         "init" => run_init(rest),
         "gate" => run_gate(rest),

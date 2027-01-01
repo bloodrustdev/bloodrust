@@ -2169,3 +2169,111 @@ fn new_does_not_add_cranelift_alias_by_default() {
     assert!(!config.contains("clif = "), "{config}");
     assert!(!stdout(&out).contains("cargo +nightly clif"), "{}", stdout(&out));
 }
+
+#[test]
+fn check_matches_cargo_after_edits_and_on_warm_runs() {
+    let project = Project::new("check");
+    project.write(
+        "Cargo.toml",
+        "[package]\nname='probe'\nversion='0.1.0'\nedition='2021'\n[workspace]\n",
+    );
+    for format in ["human", "json"] {
+        for source in [
+            "pub fn f() { let unused = 1; }",
+            "pub fn f() { let _: u8 = false; }",
+            "pub fn f() {}",
+        ] {
+            project.write("src/lib.rs", source);
+            let args = [
+                "check",
+                "--offline",
+                "--quiet",
+                "--workspace",
+                "--message-format",
+                format,
+            ];
+            let run = |wrapped: bool| {
+                let mut cmd = if wrapped {
+                    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-bloodrust"));
+                    cmd.arg("bloodrust");
+                    cmd
+                } else {
+                    Command::new(env!("CARGO"))
+                };
+                cmd.current_dir(&project.0)
+                    .env_remove("RUSTC_WRAPPER")
+                    .args(args)
+                    .output()
+                    .unwrap()
+            };
+            let actual = run(true);
+            let expected = run(false);
+            assert_eq!(expected.status.success(), !source.contains("false"));
+            for output in [actual, run(true)] {
+                assert_eq!(output.status, expected.status);
+                assert_eq!(output.stderr, expected.stderr);
+                // Artifact freshness differs between the first and subsequent checks.
+                let messages = |out: &Output| {
+                    String::from_utf8(out.stdout.clone())
+                        .unwrap()
+                        .lines()
+                        .filter(|line| line.starts_with(r#"{"reason":"compiler-message""#))
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                };
+                if format == "json" && source.contains("let") {
+                    assert!(!messages(&expected).is_empty());
+                }
+                assert_eq!(messages(&output), messages(&expected));
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn direct_check_skips_only_unchanged_clean_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::new("warm-check");
+    project
+        .write(
+            "Cargo.toml",
+            "[package]\nname='probe'\nversion='0.1.0'\nedition='2021'\n[workspace]\n",
+        )
+        .write("src/lib.rs", "pub fn mode(path: &str) -> &str { path }")
+        .write(
+            "target/probe",
+            "#!/bin/sh\necho called >> target/calls\nexec \"$REAL_CARGO\" \"$@\"\n",
+        );
+    let probe = project.0.join("target/probe");
+    fs::set_permissions(&probe, fs::Permissions::from_mode(0o755)).unwrap();
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_bloodrust"))
+            .current_dir(&project.0)
+            .env("CARGO", &probe)
+            .env("REAL_CARGO", env!("CARGO"))
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("RUSTC_WORKSPACE_WRAPPER")
+            .env_remove("RUSTC")
+            .env_remove("RUSTFLAGS")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .args(["check", "--quiet", "--offline"])
+            .output()
+            .unwrap()
+    };
+    assert!(run().status.success());
+    let calls = project.read("target/calls");
+    assert!(run().status.success());
+    assert_eq!(project.read("target/calls"), calls);
+    project.write("src/lib.rs", "pub fn f() { let unused = 1; }");
+    for _ in 0..2 {
+        let out = run();
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("unused"));
+    }
+    project.write("src/lib.rs", "pub fn f() { let _: u8 = false; }");
+    for _ in 0..2 {
+        assert_eq!(run().status.code(), Some(101));
+    }
+}
