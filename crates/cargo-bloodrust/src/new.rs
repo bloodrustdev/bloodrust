@@ -163,6 +163,18 @@ command = "cargo test --quiet --all-features"
             "/target\n/.bloodrust/\nbloodrust-proof.json\nbloodrust-proof.md\n*.profraw\n*.profdata\n".into(),
         ),
     ];
+    files.push((
+        ".claude/skills/design-principles/SKILL.md",
+        include_str!("../../../skills/design-principles/SKILL.md").into(),
+    ));
+    files.push((
+        ".claude/skills/project-goals/SKILL.md",
+        include_str!("../../../skills/project-goals/SKILL.md").into(),
+    ));
+    files.push((
+        ".claude/skills/empirical-research/SKILL.md",
+        include_str!("../../../skills/empirical-research/SKILL.md").into(),
+    ));
     if !lib {
         files.push((
             "src/main.rs",

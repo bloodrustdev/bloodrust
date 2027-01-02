@@ -1,0 +1,68 @@
+Linux verification (pepe-thinkpad, x86_64-unknown-linux-gnu)
+
+1. python3 scripts/check_skills.py
+Validated 11 Markdown files in skills/ and required project skills
+
+2. cargo fmt --all -- --check
+exit 0
+
+3. cargo clippy --locked -p cargo-bloodrust --all-targets -- -D warnings
+exit 0
+
+4. cargo test --locked -p cargo-bloodrust --test cli
+running 54 tests
+test audit_warns_on_loop_allocations_and_slow_dependencies ... ok
+test audit_passes_clean_code ... ok
+test bench_vs_blood_without_commands_is_a_usage_error ... ok
+test bench_without_config_is_a_usage_error ... ok
+test blood_llvm_forwards_arguments_and_backend_failure ... ok
+test audit_flags_missing_safety_comment_and_strict_fails ... ok
+test arena_loads_named_section_from_bloodrust_toml ... ok
+test arena_parity_failure_exits_non_zero ... ok
+test arena_compares_rust_and_blood_commands_with_json_receipt ... ok
+test perf_json_receipt_and_fallback_are_honest ... ok
+test prompt_prints_single_line_for_each_mode ... ok
+test bench_pass_writes_json_and_markdown_proof ... ok
+test init_skill_installs_skill_md ... ok
+test ci_preset_apply_and_github_actions_snippet ... ok
+test bench_budget_failure_exits_non_zero_and_records_it ... ok
+test bench_ci_cost_restores_source_even_when_a_build_fails ... ok
+test cache_json_and_apply_scaffold_shared_agent_files ... ok
+test blood_llvm_requires_opt_in_and_previews_ir_build ... ok
+test bench_vs_blood_pass_writes_comparison ... ok
+test cache_audit_reports_naive_fixture_and_passes_padded_fixture ... ok
+test recheck_split_template_prints_and_writes_valid_layout ... ok
+test score_plain_crate_is_baseline_with_fixes ... ok
+test roundtrip_prints_four_step_playbook_and_json ... ok
+test score_counts_configured_project_and_ignores_commented_presets ... ok
+test score_without_manifest_is_an_error ... ok
+test autotune_dry_run_prints_knob_space_trials_perf_and_commands ... ok
+test worktree_help_and_status_json ... ok
+test card_before_after_receipts ... ok
+test query_fixture_workspace_text_and_json ... ok
+test init_json_reports_next_commands ... ok
+test init_dry_run_writes_nothing ... ok
+test recheck_dry_run_maps_diff_to_crates_filters_and_oracle ... ok
+test bench_vs_blood_fails_on_parity_mismatch ... ok
+test bench_vs_blood_fails_on_ratio_regression_and_broken_kernel ... ok
+test init_workspace_fixture_detected_in_json ... ok
+test slim_json_reports_findings_and_valid_json_on_temp_crate ... ok
+test compile_audit_alias_matches_slim ... ok
+test new_preview_and_overwrite ... ok
+test slim_size_apply_writes_unwind_and_never_abort ... ok
+test bench_latency_compile_and_oracle_failures_each_fail_the_gate ... ok
+test init_scaffolds_and_keeps_existing_files_without_force ... ok
+test bench_ci_cost_measures_four_rows_and_restores_source ... ok
+test freshly_initialised_config_loads_in_bench ... ok
+test both_invocations_agree_on_help_version_and_init ... ok
+test autotune_json_runs_trials_and_reports_winner ... ok
+test forge_dry_run_prints_plan_without_building ... ok
+test pgo_dry_run_lists_three_stages_without_building ... ok
+test slim_apply_dry_run_apply_twice_and_cranelift_preset ... ok
+test perf_honesty_abort_fails_verdict_and_unwind_pie_passes ... ok
+test new_library_and_kernel ... ok
+test recheck_json_reports_counts_verdict_and_runner_fallback ... ok
+test gate_json_skips_miri_without_nightly ... ok
+test hot_audit_runs_on_real_compiled_kernels ... ok
+test new_binary_builds_and_passes_gate ... ok
+test result: ok. 54 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.43s
