@@ -216,7 +216,7 @@ do not run it on untrusted code with secrets (for example `pull_request_target`)
 [Blood](https://blood-lang.org) into a Rust binary: one batched `extern "C"`
 call over borrowed buffers, and a `build.rs` helper that runs
 `blood build --emit staticlib`. The default build does not need Blood.
-The `blood-kernels` feature needs Blood v0.0.22 (tested on Linux x86-64 only).
+The `blood-kernels` feature was tested with Blood v0.0.26 on Linux x86-64 only.
 
 ```sh
 cargo run --release -p evm-log-hybrid                            # Rust only
@@ -251,6 +251,19 @@ The two builds are not identical: Blood keeps overflow checks and targets
 Haswell or newer, while the Rust release build does neither. Building Rust for
 `x86-64-v3` did not change the picture (5.91 against 9.99). Treat the numbers
 as one example on one machine, not as a language comparison.
+
+Re-measured on 2026-12-29 on the same machine (load average about 4 to 6,
+benchmark lock held, rustc 1.100.0), 100,000 logs, median of 7 alternating runs
+of 101 samples per Blood version. Parity: 0 mismatches.
+
+| Kernel build | Rust ns/log | Blood ns/log |
+| --- | ---: | ---: |
+| With Blood v0.0.25 | 5.45 | 9.81 |
+| With Blood v0.0.26 | 5.68 | 9.92 |
+
+The Rust kernel does not depend on the Blood version, so the difference between
+its two figures shows the run-to-run noise. The v0.0.26 row above gives a Blood / Rust time ratio of 1.75 (9.92 / 5.68).
+A separate run of `bench --vs-blood` with v0.0.26 reported a ratio of 1.84.
 
 ## Compile-time and `target/` disk hill-climbing
 

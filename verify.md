@@ -32,7 +32,7 @@ cargo test -p bloodrust-jit --locked
 cargo test -p bloodrust --lib io --locked
 ```
 
-With Blood v0.0.22 installed, also verify the static link and the hybrid gate:
+With Blood v0.0.26 installed, also verify the static link and the hybrid gate:
 
 ```sh
 cargo test --release -p evm-log-hybrid --features blood-kernels

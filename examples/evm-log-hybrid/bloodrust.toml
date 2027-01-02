@@ -1,5 +1,5 @@
 # cargo bloodrust bench --vs-blood --config examples/evm-log-hybrid/bloodrust.toml
-# Needs `blood` v0.0.22.
+# Tested with `blood` v0.0.26.
 version = 1
 
 [build]
